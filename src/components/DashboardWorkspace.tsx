@@ -21,8 +21,13 @@ import {
   Filter,
   Landmark,
   TrendingUp,
+  Wallet,
 } from 'lucide-react';
-import { EXPENSE_CATEGORIES, FISCAL_MONTHS } from '../data/pcuCatalog';
+import {
+  DEFAULT_QUARTERLY_BUDGETS,
+  EXPENSE_CATEGORIES,
+  FISCAL_MONTHS,
+} from '../data/pcuCatalog';
 import {
   LedgerTransaction,
   PaymentMethod,
@@ -40,6 +45,9 @@ import {
 } from '../utils/accountingMath';
 import { QuarterlyBudgetChart } from './QuarterlyBudgetChart';
 import { ExpenseBreakdownPieChart } from './ExpenseBreakdownPieChart';
+import { RemainingBudgetPanel } from './RemainingBudgetPanel';
+import { AnnualBudgetTrendChart } from './AnnualBudgetTrendChart';
+import { TaxCalendarWidget } from './TaxCalendarWidget';
 
 interface DashboardWorkspaceProps {
   settings: PcuSettings;
@@ -291,6 +299,49 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   const selectedMonthStats =
     monthlySeries[selectedMonthIdx] || monthlySeries[0];
 
+  const activeQuarterSummary = useMemo(() => {
+    const qIdx = Math.floor(selectedMonthIdx / 3);
+    const quarter = (qIdx + 1) as 1 | 2 | 3 | 4;
+    const qMonthKeys = FISCAL_MONTHS.slice(qIdx * 3, qIdx * 3 + 3).map(
+      (m) => m.key
+    );
+    const qActualExpense = filteredTxs
+      .filter(
+        (t) =>
+          t.type === 'expense' && qMonthKeys.includes(getMonthKey(t.date))
+      )
+      .reduce((s, t) => s + t.amount, 0);
+
+    const foundBudget = settings.quarterlyBudgets?.find(
+      (b) => b.quarter === quarter
+    );
+    const fallbackBudget = DEFAULT_QUARTERLY_BUDGETS.find(
+      (b) => b.quarter === quarter
+    )!;
+    const catMap =
+      foundBudget?.categoryBudgets &&
+      Object.keys(foundBudget.categoryBudgets).length > 0
+        ? foundBudget.categoryBudgets
+        : fallbackBudget.categoryBudgets || {};
+    const catSum = Object.values(catMap).reduce((s, v) => s + (v || 0), 0);
+    const budgetTarget =
+      catSum > 0
+        ? catSum
+        : foundBudget?.expenseTarget ?? fallbackBudget.expenseTarget;
+
+    const remaining = budgetTarget - qActualExpense;
+    const usedPct =
+      budgetTarget > 0 ? (qActualExpense / budgetTarget) * 100 : 0;
+
+    return {
+      quarter,
+      budgetTarget,
+      qActualExpense,
+      remaining,
+      usedPct,
+    };
+  }, [selectedMonthIdx, filteredTxs, settings.quarterlyBudgets]);
+
   const selectedMonthTopExpenses = useMemo(() => {
     const map = new Map<string, { code: string; label: string; amount: number; count: number }>();
     filteredTxs
@@ -428,8 +479,8 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
         </div>
       </section>
 
-      {/* 4 Annual Executive KPI Cards */}
-      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {/* 5 Annual & Budget Executive KPI Cards */}
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-slate-500">
@@ -521,6 +572,53 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
             · เงินสด{' '}
             <span className="font-mono-num font-semibold text-slate-700 tabular-nums">
               {formatMoney(liveCashAndBankTotal.cash)}
+            </span>
+          </p>
+        </div>
+
+        <div
+          className={`rounded-xl border p-4 ${
+            activeQuarterSummary.remaining < 0
+              ? 'border-rose-200 bg-rose-50/50'
+              : activeQuarterSummary.usedPct >= 80
+              ? 'border-amber-200 bg-amber-50/50'
+              : 'border-emerald-200 bg-emerald-50/40'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-slate-600">
+              งบประมาณคงเหลือ (ไตรมาส {activeQuarterSummary.quarter})
+            </p>
+            <Wallet
+              className={`h-4 w-4 ${
+                activeQuarterSummary.remaining < 0
+                  ? 'text-rose-600'
+                  : activeQuarterSummary.usedPct >= 80
+                  ? 'text-amber-600'
+                  : 'text-emerald-700'
+              }`}
+            />
+          </div>
+          <p
+            className={`font-mono-num mt-1.5 text-2xl font-bold tabular-nums ${
+              activeQuarterSummary.remaining < 0
+                ? 'text-rose-700'
+                : activeQuarterSummary.usedPct >= 80
+                ? 'text-amber-800'
+                : 'text-emerald-700'
+            }`}
+          >
+            {activeQuarterSummary.remaining < 0 ? '-' : ''}
+            {formatMoney(Math.abs(activeQuarterSummary.remaining))}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-600">
+            ตั้งไว้{' '}
+            <span className="font-mono-num font-semibold text-slate-800 tabular-nums">
+              {formatMoney(activeQuarterSummary.budgetTarget)}
+            </span>{' '}
+            · ใช้ไป{' '}
+            <span className="font-mono-num font-semibold text-slate-800 tabular-nums">
+              {activeQuarterSummary.usedPct.toFixed(1)}%
             </span>
           </p>
         </div>
@@ -762,6 +860,32 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
         selectedMonthKey={selectedMonthKey}
         onSelectMonth={onChangeMonth}
         onUpdateQuarterlyBudgets={onUpdateQuarterlyBudgets}
+      />
+
+      {/* Long-Term Monthly Disbursement vs Planned Budget LineChart */}
+      <AnnualBudgetTrendChart
+        settings={settings}
+        filteredTransactions={filteredTxs}
+        selectedMonthKey={selectedMonthKey}
+        onSelectMonth={onChangeMonth}
+      />
+
+      {/* Remaining Budget Status by Category (Quarterly Budget vs Actual Expense) */}
+      <RemainingBudgetPanel
+        settings={settings}
+        filteredTransactions={filteredTxs}
+        selectedMonthKey={selectedMonthKey}
+        onSelectMonth={onChangeMonth}
+        onUpdateQuarterlyBudgets={onUpdateQuarterlyBudgets}
+      />
+
+      {/* Tax Calendar Widget (ภ.ง.ด. 1, 3, 53, 1ก & WHT Reconciliation) */}
+      <TaxCalendarWidget
+        settings={settings}
+        transactions={transactions}
+        selectedMonthKey={selectedMonthKey}
+        onSelectMonth={onChangeMonth}
+        onNavigate={onNavigate}
       />
 
       {/* Interactive Drill-Down Row */}

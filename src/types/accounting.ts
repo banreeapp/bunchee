@@ -71,6 +71,7 @@ export interface QuarterlyBudgetTarget {
   quarter: 1 | 2 | 3 | 4;
   incomeTarget: number;
   expenseTarget: number;
+  categoryBudgets?: Record<string, number>;
 }
 
 export interface PcuSettings {

@@ -116,6 +116,10 @@ function normalizeQuarterlyBudgets(
         found.expenseTarget >= 0
           ? found.expenseTarget
           : fallback.expenseTarget,
+      categoryBudgets:
+        found?.categoryBudgets && Object.keys(found.categoryBudgets).length > 0
+          ? found.categoryBudgets
+          : fallback.categoryBudgets,
     };
   });
 }
@@ -675,6 +679,19 @@ export const QuarterlyBudgetChart: React.FC<QuarterlyBudgetChartProps> = ({
                   </div>
                   <p className="font-mono-num mt-0.5 text-[10px] text-slate-500 tabular-nums">
                     {formatMoney(q.expenseActual)} / {formatMoney(q.expenseTarget)}
+                  </p>
+                  <p
+                    className={`font-mono-num mt-1 text-[11px] font-semibold tabular-nums ${
+                      overExpenseBudget
+                        ? 'text-rose-700'
+                        : q.expensePct >= 80
+                        ? 'text-amber-700'
+                        : 'text-emerald-700'
+                    }`}
+                  >
+                    {overExpenseBudget
+                      ? `เกินงบ ${formatMoney(q.expenseActual - q.expenseTarget)} บ.`
+                      : `งบคงเหลือ ${formatMoney(q.expenseTarget - q.expenseActual)} บ.`}
                   </p>
                 </div>
               </div>
