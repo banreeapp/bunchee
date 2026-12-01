@@ -39,6 +39,147 @@ interface AiAccountantWorkspaceProps {
 
 type AiSubTab = 'parse' | 'audit' | 'chat';
 
+async function safeParseApiJson<T>(res: Response): Promise<T> {
+  const rawText = await res.text();
+  const trimmed = rawText.trim();
+
+  let parsed: unknown = null;
+  let isJson = false;
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      parsed = JSON.parse(trimmed);
+      isJson = true;
+    } catch {
+      isJson = false;
+    }
+  }
+
+  if (!isJson) {
+    const isNotFoundPage =
+      res.status === 404 ||
+      trimmed.toLowerCase().includes('the page could not be found') ||
+      trimmed.toLowerCase().includes('not found');
+
+    if (isNotFoundPage) {
+      throw new Error(
+        'ไม่พบ API หลังบ้านสำหรับ AI (/api/ai/...) บนลิงก์ที่กำลังเปิดใช้งาน (HTTP 404) — สาเหตุ: กำลังเปิดผ่าน Shared URL แบบ Static หรือ Deploy เฉพาะโฟลเดอร์ dist/ โดยไม่ได้รัน Server (npm start) หรือไม่ได้แนบโฟลเดอร์ functions/ ขึ้น Cloudflare Pages (กรุณาเปิดผ่าน Development URL หรือ Deploy ผ่าน Git/Wrangler พร้อมตั้งค่า GEMINI_API_KEY)'
+      );
+    }
+
+    throw new Error(
+      `เซิร์ฟเวอร์ตอบกลับไม่ใช่รูปแบบ JSON (HTTP ${res.status}): ${trimmed.slice(0, 120)}`
+    );
+  }
+
+  if (!res.ok) {
+    const errObj = parsed as { error?: string };
+    throw new Error(errObj?.error || `เกิดข้อผิดพลาดจากเซิร์ฟเวอร์ (HTTP ${res.status})`);
+  }
+
+  return parsed as T;
+}
+
+function buildLocalRuleBasedAudit(
+  monthLabel: string,
+  monthTxs: LedgerTransaction[],
+  monthly: ReturnType<typeof computeMonthlyStatement>,
+  accountBalances: ReturnType<typeof computeAccountBalances>
+): AuditResult {
+  const findings: AuditResult['findings'] = [];
+
+  // 1. Check duplicate document numbers
+  const docCount = new Map<string, number>();
+  for (const tx of monthTxs) {
+    const key = `${tx.type}:${tx.docNo.trim()}`;
+    if (tx.docNo.trim()) {
+      docCount.set(key, (docCount.get(key) || 0) + 1);
+    }
+  }
+  const duplicates = Array.from(docCount.entries())
+    .filter(([, count]) => count > 1)
+    .map(([k]) => k.split(':')[1]);
+
+  if (duplicates.length > 0) {
+    findings.push({
+      severity: 'warning',
+      title: `พบเลขที่เอกสารซ้ำกัน ${duplicates.length} รายการ`,
+      detail: `เลขที่เอกสารซ้ำในเดือน${monthLabel}: ${duplicates.join(', ')}`,
+      suggestion: 'ตรวจสอบสมุดรายวันว่าลงซ้ำหรือใช้เลขที่ใบเสร็จ/ใบสำคัญเดียวกันหลายรายการ',
+    });
+  } else {
+    findings.push({
+      severity: 'ok',
+      title: 'ไม่พบเลขที่เอกสารซ้ำซ้อนในเดือนนี้',
+      detail: `ตรวจสอบจาก ${monthTxs.length} รายการ ไม่พบเลขที่ใบเสร็จหรือใบสำคัญจ่ายซ้ำกัน`,
+      suggestion: 'รักษามาตรฐานการรันเลขที่เอกสารต่อเนื่องต่อไป',
+    });
+  }
+
+  // 2. Check Withholding Tax deposit (INC_08) vs remittance (EXP_13)
+  const whtIncome = monthTxs
+    .filter((t) => t.type === 'income' && t.categoryCode === 'INC_08')
+    .reduce((s, t) => s + t.amount, 0);
+  const whtExpense = monthTxs
+    .filter(
+      (t) =>
+        t.type === 'expense' &&
+        t.categoryCode === 'EXP_13' &&
+        !t.description.includes('กยศ')
+    )
+    .reduce((s, t) => s + t.amount, 0);
+
+  if (Math.abs(whtIncome - whtExpense) > 0.01) {
+    findings.push({
+      severity: 'warning',
+      title: 'ยอดรับฝากภาษีหัก ณ ที่จ่าย กับยอดนำส่งสรรพากรยังไม่เท่ากัน',
+      detail: `รับฝากภาษี (หมวด 8) = ${formatMoney(whtIncome)} บ. | นำส่งสรรพากร (หมวด 13) = ${formatMoney(whtExpense)} บ. (ต่างกัน ${formatMoney(Math.abs(whtIncome - whtExpense))} บ.)`,
+      suggestion: 'หากยังรอครบกำหนดนำส่งเดือนถัดไป (ภ.ง.ด. 1/3/53) ถือเป็นยอดค้างนำส่งปกติในแบบ 404',
+    });
+  } else {
+    findings.push({
+      severity: 'ok',
+      title: 'ยอดรับฝากและนำส่งภาษีหัก ณ ที่จ่ายสมดุล',
+      detail: `ยอดรับฝาก (หมวด 8) และนำส่ง (หมวด 13) ในเดือนนี้ตรงกันที่ ${formatMoney(whtIncome)} บาท`,
+      suggestion: 'กระทบยอดภาษีในทะเบียนคุม 404 เรียบร้อย',
+    });
+  }
+
+  // 3. Check negative cash or bank balances
+  const negativeAccounts = accountBalances.filter(
+    (a) => a.bankBalance < -0.01 || a.cashInHand < -0.01
+  );
+  if (negativeAccounts.length > 0) {
+    findings.push({
+      severity: 'critical',
+      title: 'พบยอดคงเหลือเงินฝากธนาคารหรือเงินสดติดลบ',
+      detail: negativeAccounts
+        .map(
+          (a) =>
+            `${a.account.name}: ธนาคาร ${formatMoney(a.bankBalance)} บ. / เงินสด ${formatMoney(a.cashInHand)} บ.`
+        )
+        .join(' | '),
+      suggestion: 'ตรวจสอบรายการถอน-ฝากเงินสด (transfer) หรือช่องทางการจ่ายเงิน (เงินสด/โอน/เช็ค) ว่าบันทึกตรงกับบัญชีจริงหรือไม่',
+    });
+  } else {
+    findings.push({
+      severity: 'ok',
+      title: 'ยอดคงเหลือเงินสดและเงินฝากธนาคารทุกบัญชีปกติ (ไม่ติดลบ)',
+      detail: `ยอดยกมาจากเดือนก่อน ${formatMoney(monthly.openingFromPrevMonth)} บ. · คงเหลือยกไป ${formatMoney(monthly.closingMonthBalance)} บ.`,
+      suggestion: 'พร้อมใช้ยอดคงเหลือออกรายงานแบบ 401, 404 และ 407',
+    });
+  }
+
+  const hasCritical = findings.some((f) => f.severity === 'critical');
+  const hasWarning = findings.some((f) => f.severity === 'warning');
+
+  return {
+    overallStatus: hasCritical ? 'warning' : hasWarning ? 'attention' : 'normal',
+    summary: `ผลการตรวจสอบเบื้องต้นตามกฎเกณฑ์ PCU Money (โหมดในเครื่อง) ประจำเดือน${monthLabel} จากข้อมูล ${monthTxs.length} รายการ — รายรับ ${formatMoney(monthly.totalMonthIncome)} บาท, รายจ่าย ${formatMoney(monthly.totalMonthExpense)} บาท`,
+    reconciliationNote: `ยอดยกมาจากเดือนก่อน ${formatMoney(monthly.openingFromPrevMonth)} บาท + รับ ${formatMoney(monthly.totalMonthIncome)} - จ่าย ${formatMoney(monthly.totalMonthExpense)} = คงเหลือยกไป ${formatMoney(monthly.closingMonthBalance)} บาท`,
+    findings,
+  };
+}
+
 export const AiAccountantWorkspace: React.FC<AiAccountantWorkspaceProps> = ({
   settings,
   transactions,
@@ -61,6 +202,7 @@ export const AiAccountantWorkspace: React.FC<AiAccountantWorkspaceProps> = ({
   const [auditing, setAuditing] = useState(false);
   const [auditError, setAuditError] = useState('');
   const [auditResult, setAuditResult] = useState<AuditResult | null>(null);
+  const [auditSource, setAuditSource] = useState<'ai' | 'local' | null>(null);
 
   // Chat State
   const [chatInput, setChatInput] = useState('');
@@ -122,8 +264,7 @@ export const AiAccountantWorkspace: React.FC<AiAccountantWorkspaceProps> = ({
           categoriesPrompt: buildCategoriesPromptText(),
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'เกิดข้อผิดพลาดในการวิเคราะห์');
+      const data = await safeParseApiJson<ParsedEntryDraft>(res);
       setDraft(data);
     } catch (err: unknown) {
       setParseError(
@@ -193,9 +334,9 @@ export const AiAccountantWorkspace: React.FC<AiAccountantWorkspaceProps> = ({
           },
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'ไม่สามารถตรวจสอบบัญชีได้');
+      const data = await safeParseApiJson<AuditResult>(res);
       setAuditResult(data);
+      setAuditSource('ai');
     } catch (err: unknown) {
       setAuditError(
         err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการตรวจสอบบัญชี'
@@ -203,6 +344,21 @@ export const AiAccountantWorkspace: React.FC<AiAccountantWorkspaceProps> = ({
     } finally {
       setAuditing(false);
     }
+  };
+
+  const handleRunLocalAudit = () => {
+    const monthTxs = transactions.filter(
+      (t) => getMonthKey(t.date) === selectedMonthKey
+    );
+    const localRes = buildLocalRuleBasedAudit(
+      monthInfo.label,
+      monthTxs,
+      monthly,
+      accountBalances
+    );
+    setAuditResult(localRes);
+    setAuditSource('local');
+    setAuditError('');
   };
 
   const handleSendChat = async (e: React.FormEvent) => {
@@ -230,8 +386,7 @@ export const AiAccountantWorkspace: React.FC<AiAccountantWorkspaceProps> = ({
           history: chatHistory,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'AI ไม่สามารถตอบคำถามได้');
+      const data = await safeParseApiJson<{ reply?: string }>(res);
       setChatHistory([
         ...nextHistory,
         { role: 'model', text: data.reply || '' },
@@ -563,7 +718,19 @@ export const AiAccountantWorkspace: React.FC<AiAccountantWorkspaceProps> = ({
           </div>
 
           {auditError && (
-            <p className="mt-4 text-xs font-medium text-red-600">{auditError}</p>
+            <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900">
+              <p className="font-semibold text-rose-800">{auditError}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={handleRunLocalAudit}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-teal-700 bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>รันตรวจสอบความถูกต้องในเครื่องทันที (ไม่ต้องต่อ AI Server)</span>
+                </button>
+              </div>
+            </div>
           )}
 
           {!auditResult ? (
@@ -573,24 +740,31 @@ export const AiAccountantWorkspace: React.FC<AiAccountantWorkspaceProps> = ({
           ) : (
             <div className="mt-5 space-y-4">
               <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-                <p className="text-sm font-semibold text-slate-900">
-                  สรุปผลการตรวจสอบ:{' '}
-                  <span
-                    className={
-                      auditResult.overallStatus === 'warning'
-                        ? 'text-rose-700'
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-slate-900">
+                    สรุปผลการตรวจสอบ:{' '}
+                    <span
+                      className={
+                        auditResult.overallStatus === 'warning'
+                          ? 'text-rose-700'
+                          : auditResult.overallStatus === 'attention'
+                          ? 'text-amber-700'
+                          : 'text-emerald-700'
+                      }
+                    >
+                      {auditResult.overallStatus === 'normal'
+                        ? 'ถูกต้องเรียบร้อย'
                         : auditResult.overallStatus === 'attention'
-                        ? 'text-amber-700'
-                        : 'text-emerald-700'
-                    }
-                  >
-                    {auditResult.overallStatus === 'normal'
-                      ? 'ถูกต้องเรียบร้อย'
-                      : auditResult.overallStatus === 'attention'
-                      ? 'ควรตรวจสอบเพิ่มเติม'
-                      : 'พบประเด็นที่ต้องแก้ไข'}
-                  </span>
-                </p>
+                        ? 'ควรตรวจสอบเพิ่มเติม'
+                        : 'พบประเด็นที่ต้องแก้ไข'}
+                    </span>
+                  </p>
+                  {auditSource === 'local' && (
+                    <span className="text-[11px] font-medium text-teal-800">
+                      โหมดตรวจสอบตามกฎเกณฑ์ในเครื่อง
+                    </span>
+                  )}
+                </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-slate-700">
                   {auditResult.summary}
                 </p>
