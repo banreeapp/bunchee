@@ -484,6 +484,33 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
               </button>
             </div>
 
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50/50 px-4 py-3 text-xs">
+              <div>
+                <p className="font-semibold text-slate-900">
+                  เกณฑ์ความปลอดภัยยอดเงินคงเหลือรวมทุกบัญชี (แจ้งเตือนบน Dashboard)
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  ระบบจะขึ้นแถบเตือนสีแดงทันทีเมื่อยอดรวมติดลบ หรือต่ำกว่าเกณฑ์นี้ (ตั้งเป็น 0 หากต้องการเตือนเฉพาะกรณีติดลบ)
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min="0"
+                  step="100"
+                  value={draft.safetyBalanceThreshold ?? 50000}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      safetyBalanceThreshold: Math.max(0, Number(e.target.value) || 0),
+                    }))
+                  }
+                  className="font-mono-num w-32 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-right text-xs font-semibold text-slate-900 focus:border-rose-500 focus:outline-none"
+                />
+                <span className="font-medium text-slate-700">บาท</span>
+              </div>
+            </div>
+
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
@@ -497,6 +524,9 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                     <th className="px-2 py-2 text-right font-semibold">สัญญายืม</th>
                     <th className="px-2 py-2 text-right font-semibold">สำรองจ่าย</th>
                     <th className="px-2 py-2 text-right font-semibold">เช็ครอฝาก</th>
+                    <th className="px-2 py-2 text-right font-semibold text-rose-700">
+                      เกณฑ์เตือนขั้นต่ำ
+                    </th>
                     <th className="px-2 py-2 text-center font-semibold">ลบ</th>
                   </tr>
                 </thead>
@@ -594,6 +624,23 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                             updateBank(idx, 'openingCheque', Number(e.target.value))
                           }
                           className="font-mono-num w-20 rounded border border-slate-200 px-2 py-1 text-right text-xs"
+                        />
+                      </td>
+                      <td className="px-2 py-2">
+                        <input
+                          type="number"
+                          min="0"
+                          step="100"
+                          value={acc.safetyThreshold ?? ''}
+                          onChange={(e) =>
+                            updateBank(
+                              idx,
+                              'safetyThreshold',
+                              Math.max(0, Number(e.target.value) || 0)
+                            )
+                          }
+                          placeholder="0"
+                          className="font-mono-num w-24 rounded border border-rose-200 bg-rose-50/40 px-2 py-1 text-right text-xs text-slate-900 focus:border-rose-500 focus:outline-none"
                         />
                       </td>
                       <td className="px-2 py-2 text-center">

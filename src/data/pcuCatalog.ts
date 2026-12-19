@@ -1,5 +1,7 @@
 import {
   AccrualExpenseNode,
+  BudgetSourceCode,
+  BudgetSourceDef,
   CategoryGroup,
   LedgerTransaction,
   PcuSettings,
@@ -816,4 +818,129 @@ export function buildCategoriesPromptText(): string {
   }).join('\n');
 
   return `${incLines}\n\n${expLines}`;
+}
+
+// แหล่งงบประมาณ / ประเภทเงินบำรุง ตามระเบียบกระทรวงสาธารณสุข
+export const BUDGET_SOURCES: BudgetSourceDef[] = [
+  {
+    code: 'medical_service',
+    label: 'งบค่าบริการทางการแพทย์',
+    shortLabel: 'บริการทางการแพทย์',
+    description: 'ค่ารักษาพยาบาล, OPD, ประกันสังคม, จ่ายตรง, พรบ., ค่าธรรมเนียม',
+    colorClass: 'text-teal-800',
+    barColorClass: 'bg-teal-600',
+  },
+  {
+    code: 'health_promotion',
+    label: 'งบสร้างเสริมสุขภาพและป้องกันโรค (P&P)',
+    shortLabel: 'สร้างเสริมสุขภาพ (P&P)',
+    description: 'โครงการ P&P, งานส่งเสริมป้องกัน, กิจกรรมควบคุมโรค',
+    colorClass: 'text-emerald-800',
+    barColorClass: 'bg-emerald-600',
+  },
+  {
+    code: 'uc_capitation',
+    label: 'งบกองทุนหลักประกันสุขภาพแห่งชาติ (UC)',
+    shortLabel: 'กองทุน UC (สปสช.)',
+    description: 'Fixed cost, ค่าจ้าง/ค่าตอบแทน ฉ.10-11, ผลงานบริการจาก สปสช.',
+    colorClass: 'text-sky-800',
+    barColorClass: 'bg-sky-600',
+  },
+  {
+    code: 'local_health_fund',
+    label: 'งบกองทุนสุขภาพตำบล / อปท.',
+    shortLabel: 'กองทุนสุขภาพ อปท.',
+    description: 'เงินอุดหนุนและโครงการจากองค์การบริหารส่วนท้องถิ่น / กปท.',
+    colorClass: 'text-indigo-800',
+    barColorClass: 'bg-indigo-600',
+  },
+  {
+    code: 'capital_investment',
+    label: 'งบลงทุน / งบค่าเสื่อม',
+    shortLabel: 'งบลงทุน/ค่าเสื่อม',
+    description: 'จัดซื้อครุภัณฑ์, ปรับปรุงซ่อมแซมใหญ่, สิ่งก่อสร้าง',
+    colorClass: 'text-amber-900',
+    barColorClass: 'bg-amber-600',
+  },
+  {
+    code: 'donation',
+    label: 'เงินบริจาค / ดอกเบี้ยเงินฝาก',
+    shortLabel: 'บริจาค/ดอกเบี้ย',
+    description: 'เงินบริจาคตามระเบียบฯ และดอกเบี้ยบัญชีเงินฝากธนาคาร',
+    colorClass: 'text-slate-700',
+    barColorClass: 'bg-slate-600',
+  },
+  {
+    code: 'deposit_trust',
+    label: 'เงินรับฝาก / ภาษีหัก ณ ที่จ่าย / สมทบกองทุน',
+    shortLabel: 'เงินรับฝาก/ภาษี',
+    description: 'ภาษีหัก ณ ที่จ่าย, เงินรับฝากประกันสังคม, เงินโอนระหว่างหน่วย',
+    colorClass: 'text-rose-800',
+    barColorClass: 'bg-rose-500',
+  },
+  {
+    code: 'general_maintenance',
+    label: 'เงินบำรุงทั่วไป (ไม่ระบุแหล่งเฉพาะ)',
+    shortLabel: 'เงินบำรุงทั่วไป',
+    description: 'สาธารณูปโภค, วัสดุสำนักงาน และค่าใช้จ่ายบริหารทั่วไป',
+    colorClass: 'text-slate-600',
+    barColorClass: 'bg-slate-500',
+  },
+];
+
+export function inferBudgetSourceCode(input: {
+  type: LedgerTransaction['type'];
+  categoryCode: string;
+  subCategoryCode?: string;
+  projectCode?: string;
+  budgetSource?: BudgetSourceCode;
+}): BudgetSourceCode {
+  if (input.budgetSource) return input.budgetSource;
+  if (input.type === 'transfer') return 'general_maintenance';
+
+  const cat = input.categoryCode;
+  const sub = input.subCategoryCode || '';
+  const proj = (input.projectCode || '').toLowerCase();
+
+  if (input.type === 'income') {
+    if (cat === 'INC_01' || cat === 'INC_02') return 'medical_service';
+    if (cat === 'INC_03' || cat === 'INC_04') return 'donation';
+    if (cat === 'INC_05') {
+      if (sub === 'INC_05_05') return 'health_promotion';
+      if (sub === 'INC_05_07') return 'capital_investment';
+      return 'uc_capitation';
+    }
+    if (cat === 'INC_06' || cat === 'INC_09') return 'local_health_fund';
+    if (cat === 'INC_07' || cat === 'INC_08' || cat === 'INC_12') {
+      return 'deposit_trust';
+    }
+    return 'general_maintenance';
+  }
+
+  // Expense inference
+  if (cat === 'EXP_05') {
+    if (sub === 'EXP_05_01' || proj.includes('p&p') || proj.includes('p & p')) {
+      return 'health_promotion';
+    }
+    if (sub === 'EXP_05_02' || proj.includes('กองทุน')) {
+      return 'local_health_fund';
+    }
+    return 'health_promotion';
+  }
+  if (cat === 'EXP_10') return 'capital_investment';
+  if (cat === 'EXP_11' || cat === 'EXP_12' || cat === 'EXP_13') {
+    return 'deposit_trust';
+  }
+  if (cat === 'EXP_08' && sub === 'EXP_08_01') return 'medical_service';
+  if (cat === 'EXP_02' && sub === 'EXP_02_02') return 'uc_capitation';
+  if (cat === 'EXP_01') return 'uc_capitation';
+
+  return 'general_maintenance';
+}
+
+export function getBudgetSourceDef(code: BudgetSourceCode): BudgetSourceDef {
+  return (
+    BUDGET_SOURCES.find((s) => s.code === code) ||
+    BUDGET_SOURCES[BUDGET_SOURCES.length - 1]
+  );
 }

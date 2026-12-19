@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -8,6 +8,7 @@ import {
   Edit3,
   FileCheck2,
   Landmark,
+  Layers,
   Plus,
   Search,
   Sparkles,
@@ -15,12 +16,17 @@ import {
 } from 'lucide-react';
 import {
   ACCRUAL_SELECTABLE_LEAVES,
+  BUDGET_SOURCES,
   EXPENSE_CATEGORIES,
   FISCAL_MONTHS,
+  getBudgetSourceDef,
   INCOME_CATEGORIES,
+  inferBudgetSourceCode,
   resolveAccrualExpenseCode,
 } from '../data/pcuCatalog';
 import {
+  AdvanceLoanRecord,
+  BudgetSourceCode,
   LedgerTransaction,
   PaymentMethod,
   PcuSettings,
@@ -39,6 +45,10 @@ import {
 } from '../utils/accountingMath';
 import { ConfirmModal } from './ConfirmModal';
 import { CashBankDailyJournal } from './CashBankDailyJournal';
+import { BudgetSourceBreakdownView } from './BudgetSourceBreakdownView';
+import { AdvanceLoanManager, computeLoanMetrics } from './AdvanceLoanManager';
+
+const STORAGE_ADVANCE_LOANS_KEY = 'pcu_ledger_advance_loans_v1';
 
 type WhtRateOption = 0 | 1 | 3;
 
@@ -132,6 +142,8 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
   const [transferDirection, setTransferDirection] =
     useState<TransferDirection>('cash_to_bank');
   const [projectId, setProjectId] = useState<string>('');
+  const [budgetSource, setBudgetSource] =
+    useState<BudgetSourceCode>('medical_service');
   const [issuerName, setIssuerName] = useState<string>(
     settings.officers.financeOfficer
   );
@@ -144,11 +156,48 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
   const [autoRecordWhtIncome, setAutoRecordWhtIncome] =
     useState<boolean>(false);
 
+  // Advance Loans state (persisted locally for minimal churn)
+  const [advanceLoans, setAdvanceLoans] = useState<AdvanceLoanRecord[]>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_ADVANCE_LOANS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_ADVANCE_LOANS_KEY,
+        JSON.stringify(advanceLoans)
+      );
+    } catch {
+      // Ignore quota or storage errors
+    }
+  }, [advanceLoans]);
+
+  const openAdvanceLoanCount = useMemo(
+    () =>
+      advanceLoans.filter((loan) => computeLoanMetrics(loan).status !== 'settled')
+        .length,
+    [advanceLoans]
+  );
+
   // Table Filters & View Mode
-  const [historyViewMode, setHistoryViewMode] = useState<'list' | 'cash_bank_journal'>('list');
+  const [historyViewMode, setHistoryViewMode] = useState<
+    'list' | 'cash_bank_journal' | 'budget_sources' | 'advance_loans'
+  >('list');
   const [filterType, setFilterType] = useState<'all' | TransactionType>('all');
   const [filterChannel, setFilterChannel] = useState<'all' | PaymentMethod>('all');
   const [filterBankId, setFilterBankId] = useState<string>('all');
+  const [filterBudgetSource, setFilterBudgetSource] = useState<
+    'all' | BudgetSourceCode
+  >('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [pendingDeleteTx, setPendingDeleteTx] =
     useState<LedgerTransaction | null>(null);
@@ -196,6 +245,13 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
     if (nextType === 'income') {
       setCategoryCode('INC_01');
       setSubCategoryCode('INC_01_01');
+      setBudgetSource(
+        inferBudgetSourceCode({
+          type: 'income',
+          categoryCode: 'INC_01',
+          subCategoryCode: 'INC_01_01',
+        })
+      );
       setAccrualCode('');
       setIsLowValueEquipment(false);
       setWhtRate(0);
@@ -204,12 +260,20 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
     } else if (nextType === 'expense') {
       setCategoryCode('EXP_09');
       setSubCategoryCode('EXP_09_01');
+      setBudgetSource(
+        inferBudgetSourceCode({
+          type: 'expense',
+          categoryCode: 'EXP_09',
+          subCategoryCode: 'EXP_09_01',
+        })
+      );
       setAccrualCode('ACC_EXP_05_01');
       setWhtRate(getWhtPresetForCategory('EXP_09').rate);
       if (!editingTx) setDocNo(settings.docPrefixes.expensePrefix);
     } else {
       setCategoryCode('TRANSFER');
       setSubCategoryCode('');
+      setBudgetSource('general_maintenance');
       setAccrualCode('');
       setIsLowValueEquipment(false);
       setWhtRate(0);
@@ -223,6 +287,13 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
     const found = activeCategoryList.find((c) => c.code === nextCatCode);
     const nextSub = found?.subItems[0]?.code || '';
     setSubCategoryCode(nextSub);
+    setBudgetSource(
+      inferBudgetSourceCode({
+        type: txType,
+        categoryCode: nextCatCode,
+        subCategoryCode: nextSub,
+      })
+    );
     if (txType === 'expense') {
       const suggested = resolveAccrualExpenseCode({
         id: '',
@@ -375,6 +446,10 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
         if (tx.type === 'transfer') return false;
         if (tx.paymentMethod !== filterChannel) return false;
       }
+      if (filterBudgetSource !== 'all') {
+        if (tx.type === 'transfer') return false;
+        if (inferBudgetSourceCode(tx) !== filterBudgetSource) return false;
+      }
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
         const catText = getCategoryLabel(
@@ -382,11 +457,15 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
           tx.categoryCode,
           tx.subCategoryCode
         ).toLowerCase();
+        const sourceText = getBudgetSourceDef(
+          inferBudgetSourceCode(tx)
+        ).label.toLowerCase();
         return (
           tx.description.toLowerCase().includes(q) ||
           tx.docNo.toLowerCase().includes(q) ||
           (tx.projectCode || '').toLowerCase().includes(q) ||
-          catText.includes(q)
+          catText.includes(q) ||
+          sourceText.includes(q)
         );
       }
       return true;
@@ -397,6 +476,7 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
     filterType,
     filterBankId,
     filterChannel,
+    filterBudgetSource,
     searchQuery,
   ]);
 
@@ -467,6 +547,7 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
         txType === 'transfer' ? transferDirection : undefined,
       projectId: selectedProject?.id || '',
       projectCode: selectedProject?.shortName || '',
+      budgetSource: txType === 'transfer' ? undefined : budgetSource,
       issuerName: issuerName.trim() || settings.officers.financeOfficer,
       notes: whtNote,
     };
@@ -491,6 +572,7 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
           docNo: docNo.trim(),
           categoryCode: 'INC_08',
           subCategoryCode: '',
+          budgetSource: 'deposit_trust',
           description: `รับฝากภาษีหัก ณ ที่จ่าย ${whtRate}% (${finalDescription})`,
           amount: whtCalculation.whtAmount,
           paymentMethod: paymentMethod === 'cash' ? 'cash' : 'bank',
@@ -527,6 +609,7 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
     setChequeNo(tx.chequeNo || '');
     setTransferDirection(tx.transferDirection || 'cash_to_bank');
     setProjectId(tx.projectId || '');
+    setBudgetSource(inferBudgetSourceCode(tx));
     setIssuerName(tx.issuerName);
     setAutoRecordWhtIncome(false);
     if (tx.type === 'expense') {
@@ -852,7 +935,17 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
                 </label>
                 <select
                   value={subCategoryCode}
-                  onChange={(e) => setSubCategoryCode(e.target.value)}
+                  onChange={(e) => {
+                    const nextSub = e.target.value;
+                    setSubCategoryCode(nextSub);
+                    setBudgetSource(
+                      inferBudgetSourceCode({
+                        type: txType,
+                        categoryCode,
+                        subCategoryCode: nextSub,
+                      })
+                    );
+                  }}
                   disabled={
                     !selectedCategoryGroup ||
                     selectedCategoryGroup.subItems.length === 0
@@ -905,7 +998,7 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
             />
           </div>
 
-          <div className="md:col-span-4">
+          <div className="md:col-span-5">
             <label className="mb-1 block text-xs font-medium text-slate-700">
               รายละเอียดรายการ (แสดงในแบบ 401 / 404 / หน้างบใบสำคัญ)
             </label>
@@ -936,26 +1029,7 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
             </select>
           </div>
 
-          {txType !== 'transfer' && (
-            <div className="md:col-span-2">
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                ช่องทางเงิน
-              </label>
-              <select
-                value={paymentMethod}
-                onChange={(e) =>
-                  setPaymentMethod(e.target.value as PaymentMethod)
-                }
-                className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-teal-600 focus:outline-none"
-              >
-                <option value="cash">เงินสด</option>
-                <option value="bank">เงินโอน / e-Pay</option>
-                <option value="cheque">จ่าย/รับเช็ค</option>
-              </select>
-            </div>
-          )}
-
-          <div className="md:col-span-3">
+          <div className="md:col-span-4">
             <label className="mb-1 block text-xs font-medium text-slate-700">
               โครงการ / 402 / 404 ย่อย
             </label>
@@ -972,6 +1046,30 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
               ))}
             </select>
           </div>
+
+          {txType !== 'transfer' && (
+            <div className="md:col-span-5">
+              <label className="mb-1 flex items-center justify-between text-xs font-medium text-slate-700">
+                <span>แหล่งงบประมาณ / ประเภทเงินบำรุง (ตามระเบียบ สธ.)</span>
+                <span className="text-[10px] font-normal text-teal-700">
+                  แนะนำอัตโนมัติตามหมวด
+                </span>
+              </label>
+              <select
+                value={budgetSource}
+                onChange={(e) =>
+                  setBudgetSource(e.target.value as BudgetSourceCode)
+                }
+                className="w-full rounded-lg border border-teal-200 bg-teal-50/40 px-3 py-2 text-sm font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
+              >
+                {BUDGET_SOURCES.map((src) => (
+                  <option key={src.code} value={src.code}>
+                    {src.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {paymentMethod === 'cheque' && txType !== 'transfer' && (
             <div className="md:col-span-3">
@@ -1273,7 +1371,11 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
             <h2 className="text-sm font-semibold text-slate-900">
               {historyViewMode === 'list'
                 ? 'ประวัติรายการรับ - จ่าย'
-                : 'สมุดรายวันเงินสดและเงินฝากธนาคารแยกประเภท'}
+                : historyViewMode === 'cash_bank_journal'
+                  ? 'สมุดรายวันเงินสดและเงินฝากธนาคารแยกประเภท'
+                  : historyViewMode === 'budget_sources'
+                    ? 'สรุปเงินบำรุงรับ - จ่ายแยกตามแหล่งงบประมาณ (สธ.)'
+                    : 'ทะเบียนคุมเงินยืมทดรองราชการและติดตามการเคลียร์เงินยืม'}
             </h2>
             <select
               value={selectedMonthKey}
@@ -1290,7 +1392,7 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
               ))}
             </select>
 
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
+            <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => setHistoryViewMode('list')}
@@ -1313,6 +1415,33 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
               >
                 <ArrowLeftRight className="h-3.5 w-3.5" />
                 <span>แยกเงินสด / เงินฝากธนาคาร</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryViewMode('budget_sources')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 transition-colors ${
+                  historyViewMode === 'budget_sources'
+                    ? 'bg-teal-700 text-white shadow-xs'
+                    : 'text-teal-800 hover:bg-teal-50/70'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>แยกตามแหล่งงบประมาณ</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setHistoryViewMode('advance_loans')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 transition-colors ${
+                  historyViewMode === 'advance_loans'
+                    ? 'bg-teal-700 text-white shadow-xs'
+                    : 'text-teal-800 hover:bg-teal-50/70'
+                }`}
+              >
+                <FileCheck2 className="h-3.5 w-3.5" />
+                <span>
+                  เงินยืมทดรองราชการ
+                  {openAdvanceLoanCount > 0 ? ` (${openAdvanceLoanCount})` : ''}
+                </span>
               </button>
             </div>
           </div>
@@ -1397,6 +1526,28 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
                 ))}
               </select>
 
+              <select
+                value={filterBudgetSource}
+                onChange={(e) =>
+                  setFilterBudgetSource(
+                    e.target.value as 'all' | BudgetSourceCode
+                  )
+                }
+                aria-label="กรองตามแหล่งงบประมาณ"
+                className={`max-w-[210px] rounded-lg border px-2.5 py-1.5 text-xs font-medium focus:border-teal-600 focus:outline-none ${
+                  filterBudgetSource !== 'all'
+                    ? 'border-teal-400 bg-teal-50/70 text-teal-950'
+                    : 'border-slate-200 bg-slate-50 text-slate-800'
+                }`}
+              >
+                <option value="all">ทุกแหล่งงบประมาณ</option>
+                {BUDGET_SOURCES.map((src) => (
+                  <option key={src.code} value={src.code}>
+                    {src.shortLabel}
+                  </option>
+                ))}
+              </select>
+
               <div className="relative">
                 <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-slate-400" />
                 <input
@@ -1418,6 +1569,25 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
             selectedMonthKey={selectedMonthKey}
             selectedBankFilter={filterBankId}
             onChangeBankFilter={setFilterBankId}
+          />
+        ) : historyViewMode === 'budget_sources' ? (
+          <BudgetSourceBreakdownView
+            transactions={transactions}
+            selectedMonthKey={selectedMonthKey}
+            fiscalYearBE={settings.fiscalYearBE}
+            onInspectSource={(sourceCode) => {
+              setFilterBudgetSource(sourceCode);
+              setFilterType('all');
+              setHistoryViewMode('list');
+            }}
+          />
+        ) : historyViewMode === 'advance_loans' ? (
+          <AdvanceLoanManager
+            settings={settings}
+            loans={advanceLoans}
+            selectedMonthKey={selectedMonthKey}
+            onSaveLoans={setAdvanceLoans}
+            onAddTransaction={onAddTransaction}
           />
         ) : filteredTransactions.length === 0 ? (
           <div className="px-6 py-12 text-center">
@@ -1474,13 +1644,27 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
                       <td className="font-mono-num whitespace-nowrap px-4 py-2.5 text-slate-600">
                         {tx.docNo || '—'}
                       </td>
-                      <td className="max-w-[230px] truncate px-4 py-2.5 text-slate-600">
-                        {getCategoryLabel(
-                          tx.type,
-                          tx.categoryCode,
-                          tx.subCategoryCode
-                        )}
-                        {tx.projectCode ? ` · ${tx.projectCode}` : ''}
+                      <td className="max-w-[240px] px-4 py-2.5 text-slate-600">
+                        <div className="truncate">
+                          {getCategoryLabel(
+                            tx.type,
+                            tx.categoryCode,
+                            tx.subCategoryCode
+                          )}
+                          {tx.projectCode ? ` · ${tx.projectCode}` : ''}
+                        </div>
+                        {tx.type !== 'transfer' && (() => {
+                          const src = getBudgetSourceDef(
+                            inferBudgetSourceCode(tx)
+                          );
+                          return (
+                            <div
+                              className={`mt-0.5 truncate text-[11px] font-medium ${src.colorClass}`}
+                            >
+                              {src.shortLabel}
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-4 py-2.5 font-medium text-slate-900">
                         <div>{tx.description}</div>

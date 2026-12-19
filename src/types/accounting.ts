@@ -6,6 +6,25 @@ export type TransferDirection = 'cash_to_bank' | 'bank_to_cash';
 
 export type AffiliationType = 'moph' | 'pao'; // กระทรวงสาธารณสุข (สธ.) หรือ องค์การบริหารส่วนจังหวัด (อบจ.)
 
+export type BudgetSourceCode =
+  | 'medical_service'     // งบค่าบริการทางการแพทย์
+  | 'health_promotion'    // งบสร้างเสริมสุขภาพและป้องกันโรค (P&P)
+  | 'uc_capitation'       // งบกองทุนหลักประกันสุขภาพแห่งชาติ (UC/สปสช.)
+  | 'local_health_fund'   // งบกองทุนสุขภาพตำบล / อปท.
+  | 'capital_investment'  // งบลงทุน / งบค่าเสื่อม
+  | 'donation'            // เงินบริจาค / ดอกเบี้ยเงินฝาก
+  | 'deposit_trust'       // เงินรับฝาก / ภาษีหัก ณ ที่จ่าย / สมทบกองทุน
+  | 'general_maintenance'; // เงินบำรุงทั่วไป
+
+export interface BudgetSourceDef {
+  code: BudgetSourceCode;
+  label: string;
+  shortLabel: string;
+  description: string;
+  colorClass: string; // tailwind text color for clean unboxed labels
+  barColorClass: string; // tailwind bg color for horizontal share bars
+}
+
 export type ProjectControlType =
   | 'pp_project'     // โครงการ งบ P & P
   | 'fund_project'   // โครงการ งบกองทุนฯ
@@ -32,6 +51,7 @@ export interface BankAccount {
   openingLoan: number;
   openingAdvance: number;
   openingCheque: number;
+  safetyThreshold?: number; // เกณฑ์เงินคงเหลือขั้นต่ำของบัญชีนี้ (บาท)
 }
 
 export interface OfficerSettings {
@@ -90,6 +110,7 @@ export interface PcuSettings {
   linkedSpreadsheetTitle: string;
   backupSync?: BackupSyncSettings;
   quarterlyBudgets?: QuarterlyBudgetTarget[];
+  safetyBalanceThreshold?: number; // เกณฑ์เงินคงเหลือขั้นต่ำรวมทุกบัญชี (บาท)
 }
 
 export interface SubCategoryItem {
@@ -129,6 +150,7 @@ export interface LedgerTransaction {
   transferDirection?: TransferDirection;
   projectId?: string;
   projectCode?: string; // เก็บชื่อย่อโครงการ/402/404 เพื่อแสดงผลและซิงก์
+  budgetSource?: BudgetSourceCode; // แหล่งงบประมาณตามระเบียบกระทรวงสาธารณสุข
   issuerName: string;
   notes?: string;
   createdAt: string;
@@ -189,4 +211,42 @@ export interface SpreadsheetSummary {
   name: string;
   modifiedTime?: string;
   webViewLink?: string;
+}
+
+export type AdvanceLoanPurposeType =
+  | 'travel'   // เดินทางไปราชการ (กำหนดส่งใช้ 15 วัน)
+  | 'training' // สัมมนาและฝึกอบรม (กำหนดส่งใช้ 15 วัน)
+  | 'project'  // ดำเนินโครงการ (กำหนดส่งใช้ 30 วัน)
+  | 'other';   // อื่นๆ (กำหนดส่งใช้ 30 วัน)
+
+export type AdvanceLoanStatus = 'pending' | 'partial' | 'settled';
+
+export interface AdvanceLoanSettlement {
+  id: string;
+  date: string; // YYYY-MM-DD
+  voucherDocNo: string;
+  receiptAmount: number; // จำนวนเงินตามใบสำคัญ/ใบเสร็จที่ส่งใช้
+  cashReturned: number;  // เงินสด/โอนที่ส่งคืนคลังกรณีเหลือจ่าย
+  notes?: string;
+  recordedToLedger?: boolean;
+  createdAt: string;
+}
+
+export interface AdvanceLoanRecord {
+  id: string;
+  contractNo: string; // เช่น ยืม 01/2570
+  borrowDate: string; // YYYY-MM-DD
+  dueDate: string;    // YYYY-MM-DD
+  borrowerName: string;
+  purposeType: AdvanceLoanPurposeType;
+  purpose: string;
+  amount: number;
+  bankAccountId: string;
+  paymentMethod: PaymentMethod;
+  projectId?: string;
+  projectCode?: string;
+  budgetSource?: BudgetSourceCode;
+  settlements: AdvanceLoanSettlement[];
+  notes?: string;
+  createdAt: string;
 }

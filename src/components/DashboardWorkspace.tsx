@@ -20,6 +20,7 @@ import {
   FileBarChart2,
   Filter,
   Landmark,
+  SlidersHorizontal,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
@@ -49,6 +50,11 @@ import { RemainingBudgetPanel } from './RemainingBudgetPanel';
 import { AnnualBudgetTrendChart } from './AnnualBudgetTrendChart';
 import { TaxCalendarWidget } from './TaxCalendarWidget';
 import { SixMonthTrendChart } from './SixMonthTrendChart';
+import {
+  BalanceSafetyAlertBanner,
+  evaluateBalanceSafety,
+  SafetyThresholdEditor,
+} from './BalanceSafetyAlert';
 
 interface DashboardWorkspaceProps {
   settings: PcuSettings;
@@ -56,6 +62,7 @@ interface DashboardWorkspaceProps {
   selectedMonthKey: string;
   onChangeMonth: (monthKey: string) => void;
   onUpdateQuarterlyBudgets: (nextBudgets: QuarterlyBudgetTarget[]) => void;
+  onUpdateSettings?: (nextSettings: PcuSettings) => void;
   onNavigate: (
     section: 'ledger' | 'reports' | 'summary' | 'sheets' | 'settings'
   ) => void;
@@ -164,6 +171,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   selectedMonthKey,
   onChangeMonth,
   onUpdateQuarterlyBudgets,
+  onUpdateSettings,
   onNavigate,
 }) => {
   const [projectScope, setProjectScope] = useState<ProjectScopeFilter>('all');
@@ -171,6 +179,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
     'all'
   );
   const [bankFilter, setBankFilter] = useState<string>('all');
+  const [showThresholdEditor, setShowThresholdEditor] = useState(false);
 
   // Interactive Line Series Toggles
   const [showIncomeLine, setShowIncomeLine] = useState(true);
@@ -290,6 +299,11 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
         { bank: 0, cash: 0, total: 0 }
       ),
     [accountBalances]
+  );
+
+  const safetyEvaluation = useMemo(
+    () => evaluateBalanceSafety(settings, accountBalances),
+    [settings, accountBalances]
   );
 
   const selectedMonthIdx = Math.max(
@@ -480,6 +494,23 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
         </div>
       </section>
 
+      {/* Immediate Red Alert Banner when balance is negative or below safety threshold */}
+      <BalanceSafetyAlertBanner
+        evaluation={safetyEvaluation}
+        selectedBankId={bankFilter}
+        onOpenThresholdEditor={() => setShowThresholdEditor(true)}
+        onGoToLedger={() => onNavigate('ledger')}
+      />
+
+      {/* Inline Safety Threshold Configuration Panel */}
+      {showThresholdEditor && onUpdateSettings && (
+        <SafetyThresholdEditor
+          settings={settings}
+          onSave={onUpdateSettings}
+          onClose={() => setShowThresholdEditor(false)}
+        />
+      )}
+
       {/* 5 Annual & Budget Executive KPI Cards */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -555,26 +586,84 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-medium text-slate-500">
+        <div
+          className={`rounded-xl border p-4 transition-colors ${
+            safetyEvaluation.isTotalNegative ||
+            safetyEvaluation.isTotalBankNegative ||
+            safetyEvaluation.isTotalCashNegative
+              ? 'border-rose-500 bg-rose-50 ring-1 ring-rose-300'
+              : safetyEvaluation.isTotalBelowThreshold
+                ? 'border-rose-300 bg-rose-50/70'
+                : safetyEvaluation.hasAnyAlert
+                  ? 'border-rose-200 bg-rose-50/30'
+                  : 'border-slate-200 bg-white'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p
+              className={`text-xs font-medium ${
+                safetyEvaluation.isTotalNegative ||
+                safetyEvaluation.isTotalBelowThreshold
+                  ? 'font-semibold text-rose-800'
+                  : 'text-slate-500'
+              }`}
+            >
               ยอดเงินคงเหลือปัจจุบัน (ทุกบัญชี)
             </p>
-            <Landmark className="h-4 w-4 text-sky-700" />
+            <Landmark
+              className={`h-4 w-4 shrink-0 ${
+                safetyEvaluation.hasAnyAlert ? 'text-rose-600' : 'text-sky-700'
+              }`}
+            />
           </div>
-          <p className="font-mono-num mt-1.5 text-2xl font-bold text-slate-900 tabular-nums">
+          <p
+            className={`font-mono-num mt-1.5 text-2xl font-bold tabular-nums ${
+              safetyEvaluation.isTotalNegative ||
+              safetyEvaluation.isTotalBelowThreshold
+                ? 'text-rose-700'
+                : 'text-slate-900'
+            }`}
+          >
             {formatMoney(liveCashAndBankTotal.total)}
           </p>
-          <p className="mt-1 text-[11px] text-slate-500">
-            ธนาคาร{' '}
-            <span className="font-mono-num font-semibold text-slate-700 tabular-nums">
-              {formatMoney(liveCashAndBankTotal.bank)}
-            </span>{' '}
-            · เงินสด{' '}
-            <span className="font-mono-num font-semibold text-slate-700 tabular-nums">
-              {formatMoney(liveCashAndBankTotal.cash)}
-            </span>
+          <p
+            className={`mt-1 text-[11px] ${
+              safetyEvaluation.isTotalNegative ||
+              safetyEvaluation.isTotalBelowThreshold
+                ? 'font-semibold text-rose-700'
+                : 'text-slate-500'
+            }`}
+          >
+            {safetyEvaluation.isTotalNegative
+              ? 'ติดลบ! กรุณาตรวจสอบทันที'
+              : safetyEvaluation.isTotalBelowThreshold
+                ? `ต่ำกว่าเกณฑ์ ${formatMoney(safetyEvaluation.globalThreshold)} บ. (ขาด ${formatMoney(safetyEvaluation.totalDeficit)} บ.)`
+                : (
+                  <>
+                    ธนาคาร{' '}
+                    <span className="font-mono-num font-semibold text-slate-700 tabular-nums">
+                      {formatMoney(liveCashAndBankTotal.bank)}
+                    </span>{' '}
+                    · เงินสด{' '}
+                    <span className="font-mono-num font-semibold text-slate-700 tabular-nums">
+                      {formatMoney(liveCashAndBankTotal.cash)}
+                    </span>
+                  </>
+                )}
           </p>
+          {(safetyEvaluation.isTotalNegative ||
+            safetyEvaluation.isTotalBelowThreshold) && (
+            <p className="mt-0.5 text-[10px] text-rose-800">
+              ธนาคาร{' '}
+              <span className="font-mono-num font-semibold tabular-nums">
+                {formatMoney(liveCashAndBankTotal.bank)}
+              </span>{' '}
+              · เงินสด{' '}
+              <span className="font-mono-num font-semibold tabular-nums">
+                {formatMoney(liveCashAndBankTotal.cash)}
+              </span>
+            </p>
+          )}
         </div>
 
         <div
@@ -1057,23 +1146,75 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
 
           {/* Account Balance Quick Snapshot */}
           <div className="mt-5 border-t border-slate-100 pt-4">
-            <p className="mb-2 text-xs font-semibold text-slate-700">
-              ยอดเงินคงเหลือแยกบัญชีธนาคาร ณ ปัจจุบัน
-            </p>
-            <div className="space-y-1.5">
-              {accountBalances.map((snap) => (
-                <div
-                  key={snap.account.id}
-                  className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs"
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-700">
+                ยอดเงินคงเหลือแยกบัญชีธนาคาร ณ ปัจจุบัน
+              </p>
+              {onUpdateSettings && (
+                <button
+                  type="button"
+                  onClick={() => setShowThresholdEditor((v) => !v)}
+                  className="no-print inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-semibold text-teal-700 hover:underline"
                 >
-                  <span className="truncate font-medium text-slate-700">
-                    ธ.{snap.account.order} {snap.account.name}
+                  <SlidersHorizontal className="h-3 w-3" />
+                  <span>
+                    เกณฑ์เตือนรวม{' '}
+                    {safetyEvaluation.globalThreshold > 0
+                      ? `${formatMoney(safetyEvaluation.globalThreshold).replace('.00', '')} บ.`
+                      : 'เฉพาะติดลบ'}
                   </span>
-                  <span className="font-mono-num shrink-0 font-bold text-slate-900 tabular-nums">
-                    {formatMoney(snap.totalBalance)} บ.
-                  </span>
-                </div>
-              ))}
+                </button>
+              )}
+            </div>
+            <div className="space-y-1.5">
+              {safetyEvaluation.accountStatuses.map((status) => {
+                const { snapshot: snap } = status;
+                return (
+                  <div
+                    key={snap.account.id}
+                    className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs transition-colors ${
+                      status.hasAnyNegative
+                        ? 'border-rose-400 bg-rose-50'
+                        : status.isBelowThreshold
+                          ? 'border-rose-300 bg-rose-50/70'
+                          : 'border-slate-100 bg-slate-50'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <span
+                        className={`font-medium ${
+                          status.hasAlert ? 'font-semibold text-rose-900' : 'text-slate-700'
+                        }`}
+                      >
+                        ธ.{snap.account.order} {snap.account.name}
+                      </span>
+                      {status.hasAnyNegative ? (
+                        <span className="ml-1.5 text-[11px] font-semibold text-rose-700">
+                          ·{' '}
+                          {status.isTotalNegative
+                            ? 'ติดลบ'
+                            : status.isBankNegative && status.isCashNegative
+                              ? 'ธนาคาร/เงินสดติดลบ'
+                              : status.isBankNegative
+                                ? `ธนาคารติดลบ ${formatMoney(snap.bankBalance)}`
+                                : `เงินสดติดลบ ${formatMoney(snap.cashInHand)}`}
+                        </span>
+                      ) : status.isBelowThreshold ? (
+                        <span className="ml-1.5 text-[11px] font-semibold text-rose-700">
+                          · ต่ำกว่าเกณฑ์ {formatMoney(status.threshold).replace('.00', '')} บ.
+                        </span>
+                      ) : null}
+                    </div>
+                    <span
+                      className={`font-mono-num shrink-0 font-bold tabular-nums ${
+                        status.hasAlert ? 'text-rose-700' : 'text-slate-900'
+                      }`}
+                    >
+                      {formatMoney(snap.totalBalance)} บ.
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -1149,7 +1290,15 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                         ? `${row.spendRatio.toFixed(1)}%`
                         : '—'}
                     </td>
-                    <td className="font-mono-num px-4 py-2.5 text-right text-slate-900 tabular-nums">
+                    <td
+                      className={`font-mono-num px-4 py-2.5 text-right tabular-nums ${
+                        row.runningBalance < 0 ||
+                        (safetyEvaluation.globalThreshold > 0 &&
+                          row.runningBalance < safetyEvaluation.globalThreshold)
+                          ? 'font-bold text-rose-700'
+                          : 'text-slate-900'
+                      }`}
+                    >
                       {formatMoney(row.runningBalance)}
                     </td>
                   </tr>

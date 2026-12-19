@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { FileSpreadsheet, Printer } from 'lucide-react';
+import { BookMarked, FileSpreadsheet, Printer } from 'lucide-react';
 import { FISCAL_MONTHS } from '../data/pcuCatalog';
 import { LedgerTransaction, PcuSettings } from '../types/accounting';
 import { MonthlyTrendChart } from './MonthlyTrendChart';
 import { ExpenseCategoryBudgetChart } from './ExpenseCategoryBudgetChart';
 import { SummaryPrintModal } from './SummaryPrintModal';
+import { AnnualReportBundleModal } from './AnnualReportBundleModal';
 import {
   computeExpenseCategoryByMonthMatrix,
   computeExpenseByDetailType,
@@ -64,6 +65,7 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
   const [projectScope, setProjectScope] = useState<ProjectScopeFilter>('all');
   const [periodScope, setPeriodScope] = useState<'month' | 'ytd'>('ytd');
   const [printModalOpen, setPrintModalOpen] = useState(false);
+  const [annualBundleOpen, setAnnualBundleOpen] = useState(false);
 
   const monthInfo =
     FISCAL_MONTHS.find((m) => m.key === selectedMonthKey) || FISCAL_MONTHS[0];
@@ -226,6 +228,15 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
           >
             <Printer className="h-3.5 w-3.5 text-teal-700" />
             <span>พิมพ์รายงาน</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAnnualBundleOpen(true)}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-teal-300 bg-teal-50 px-3.5 py-1.5 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100"
+          >
+            <BookMarked className="h-3.5 w-3.5" />
+            <span>ชุดรายงานประจำปี</span>
           </button>
 
           <button
@@ -1286,6 +1297,13 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
         transactions={transactions}
         selectedMonthKey={selectedMonthKey}
         activeTabLabel={activeTabLabel}
+      />
+
+      <AnnualReportBundleModal
+        open={annualBundleOpen}
+        onClose={() => setAnnualBundleOpen(false)}
+        settings={settings}
+        transactions={transactions}
       />
     </div>
   );

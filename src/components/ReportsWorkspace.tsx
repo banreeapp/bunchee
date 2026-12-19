@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BookMarked,
   CalendarRange,
   CheckCircle2,
   ChevronDown,
@@ -34,6 +35,7 @@ import {
 import { exportSectionsToPdf, PdfSectionCapture } from '../utils/pdfExport';
 import { DateRangeAuditReport } from './DateRangeAuditReport';
 import { OfficialFormsPdfTemplates } from './OfficialFormsPdfTemplates';
+import { AnnualReportBundleModal } from './AnnualReportBundleModal';
 
 interface ReportsWorkspaceProps {
   settings: PcuSettings;
@@ -117,6 +119,7 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
   onGoToSheetsSync,
 }) => {
   const [activeTab, setActiveTab] = useState<ReportTab>('monthly');
+  const [annualBundleOpen, setAnnualBundleOpen] = useState(false);
 
   // Client-side PDF export state for Forms 401, 404, and 407
   const form401PdfRef = useRef<HTMLDivElement | null>(null);
@@ -607,6 +610,15 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
           >
             <Printer className="h-3.5 w-3.5" />
             <span>พิมพ์รายงาน</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAnnualBundleOpen(true)}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-teal-300 bg-teal-50 px-3.5 py-1.5 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100"
+          >
+            <BookMarked className="h-3.5 w-3.5" />
+            <span>ชุดรายงานประจำปี</span>
           </button>
 
           {/* Export Official Forms (401 / 404 / 407) to PDF */}
@@ -2334,6 +2346,13 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
         form401Days={form401Days}
         form404={form404}
         form407={form407}
+      />
+
+      <AnnualReportBundleModal
+        open={annualBundleOpen}
+        onClose={() => setAnnualBundleOpen(false)}
+        settings={settings}
+        transactions={transactions}
       />
     </div>
   );

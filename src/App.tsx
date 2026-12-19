@@ -848,6 +848,7 @@ export default function App() {
                   quarterlyBudgets: nextBudgets,
                 })
               }
+              onUpdateSettings={handleSaveGeneralSettings}
               onNavigate={setActiveSection}
             />
           )}
