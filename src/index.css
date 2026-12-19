@@ -82,10 +82,16 @@
   text-overflow: ellipsis;
 }
 
+.print-only {
+  display: none;
+}
+
 @media print {
   body {
     background: #ffffff !important;
     color: #000000 !important;
+    print-color-adjust: exact !important;
+    -webkit-print-color-adjust: exact !important;
   }
 
   .no-print {
@@ -102,5 +108,68 @@
     padding: 0 !important;
     margin: 0 !important;
     width: 100% !important;
+    border-radius: 0 !important;
+  }
+
+  .print-sheet .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  .print-sheet table {
+    width: 100% !important;
+    font-size: 11px !important;
+    border-collapse: collapse !important;
+  }
+
+  .print-sheet thead {
+    display: table-header-group !important;
+  }
+
+  .print-sheet tfoot {
+    display: table-row-group !important;
+  }
+
+  .print-sheet tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .print-page-break {
+    break-before: page !important;
+    page-break-before: always !important;
+  }
+
+  body.print-hide-charts .print-chart-section {
+    display: none !important;
+  }
+
+  body.print-summary-modal #root {
+    display: none !important;
+  }
+
+  body.print-summary-modal .print-modal-root {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    display: block !important;
+    height: auto !important;
+  }
+
+  body.print-summary-modal .print-modal-paper {
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    max-width: none !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
 }

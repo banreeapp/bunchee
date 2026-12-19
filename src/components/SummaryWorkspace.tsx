@@ -3,6 +3,8 @@ import { FileSpreadsheet, Printer } from 'lucide-react';
 import { FISCAL_MONTHS } from '../data/pcuCatalog';
 import { LedgerTransaction, PcuSettings } from '../types/accounting';
 import { MonthlyTrendChart } from './MonthlyTrendChart';
+import { ExpenseCategoryBudgetChart } from './ExpenseCategoryBudgetChart';
+import { SummaryPrintModal } from './SummaryPrintModal';
 import {
   computeExpenseCategoryByMonthMatrix,
   computeExpenseByDetailType,
@@ -61,6 +63,7 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
     useState<MajorExpenseBucketKey>('services');
   const [projectScope, setProjectScope] = useState<ProjectScopeFilter>('all');
   const [periodScope, setPeriodScope] = useState<'month' | 'ytd'>('ytd');
+  const [printModalOpen, setPrintModalOpen] = useState(false);
 
   const monthInfo =
     FISCAL_MONTHS.find((m) => m.key === selectedMonthKey) || FISCAL_MONTHS[0];
@@ -153,6 +156,27 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
       ? 'ไม่รวมโครงการ'
       : 'รวมทั้งหมด';
 
+  const activeTabLabel =
+    mainSection === 'income'
+      ? `สรุปรายรับ · ${
+          {
+            daily_cat: 'รายวัน แยกประเภท',
+            daily_payer: 'รายวัน ผู้จ่ายเงิน',
+            monthly_cat: 'รายเดือน แยกประเภท',
+            cat_by_month: 'แยกประเภท / เดือน',
+            projects: 'โครงการต่างๆ',
+          }[incomeMode]
+        }`
+      : `สรุปรายจ่าย · ${
+          {
+            this_month: 'รายจ่ายเดือนนี้',
+            monthly_group: 'รายเดือน แยกหมวด',
+            group_by_month: 'หมวด แยกรายเดือน',
+            by_type: 'แยก แต่ละประเภท',
+            drilldown: 'แยกหมวด / ประเภท / ชนิด',
+          }[expenseMode]
+        }`;
+
   return (
     <div className="space-y-5">
       {/* Top Switcher & Controls */}
@@ -197,11 +221,11 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
 
           <button
             type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            onClick={() => setPrintModalOpen(true)}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-900 transition-colors hover:border-teal-600 hover:bg-teal-50 hover:text-teal-800"
           >
-            <Printer className="h-3.5 w-3.5" />
-            <span>พิมพ์สรุป</span>
+            <Printer className="h-3.5 w-3.5 text-teal-700" />
+            <span>พิมพ์รายงาน</span>
           </button>
 
           <button
@@ -216,13 +240,23 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
       </div>
 
       {/* Annual Monthly Income vs Expense Recharts Overview */}
-      <MonthlyTrendChart
-        settings={settings}
-        transactions={transactions}
-        selectedMonthKey={selectedMonthKey}
-        projectScope={mainSection === 'expense' ? projectScope : 'all'}
-        onSelectMonth={onChangeMonth}
-      />
+      <div className="print-chart-section space-y-5">
+        <MonthlyTrendChart
+          settings={settings}
+          transactions={transactions}
+          selectedMonthKey={selectedMonthKey}
+          projectScope={mainSection === 'expense' ? projectScope : 'all'}
+          onSelectMonth={onChangeMonth}
+        />
+
+        {/* Category Actual Expense vs Budget Comparison (BarChart & PieChart) */}
+        <ExpenseCategoryBudgetChart
+          settings={settings}
+          transactions={transactions}
+          selectedMonthKey={selectedMonthKey}
+          projectScope={mainSection === 'expense' ? projectScope : 'all'}
+        />
+      </div>
 
       {/* ============================ */}
       {/* SECTION 1: สรุป รายรับ        */}
@@ -1218,6 +1252,41 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
           )}
         </div>
       )}
+
+      {/* Official Signature Footer (shown only when printing current tab view) */}
+      <div className="print-only print-avoid-break mt-10 grid grid-cols-2 gap-12 pt-4 text-center text-xs text-slate-900">
+        <div>
+          <p>ลงชื่อ ............................................................. ผู้จัดทำรายงาน</p>
+          <p className="mt-1.5 font-semibold">
+            ( {settings.officers.financeOfficer || '................................................'} )
+          </p>
+          <p className="text-[11px] text-slate-600">เจ้าหน้าที่การเงินและบัญชี</p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            วันที่ ....... / ................... / {settings.fiscalYearBE}
+          </p>
+        </div>
+        <div>
+          <p>ลงชื่อ ............................................................. ผู้ตรวจสอบ / รับรอง</p>
+          <p className="mt-1.5 font-semibold">
+            ( {settings.officers.unitHead || '................................................'} )
+          </p>
+          <p className="text-[11px] text-slate-600">
+            ผู้อำนวยการ{settings.unitName}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            วันที่ ....... / ................... / {settings.fiscalYearBE}
+          </p>
+        </div>
+      </div>
+
+      <SummaryPrintModal
+        open={printModalOpen}
+        onClose={() => setPrintModalOpen(false)}
+        settings={settings}
+        transactions={transactions}
+        selectedMonthKey={selectedMonthKey}
+        activeTabLabel={activeTabLabel}
+      />
     </div>
   );
 };

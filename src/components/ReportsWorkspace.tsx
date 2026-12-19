@@ -1,6 +1,17 @@
-import React, { useMemo, useState } from 'react';
-import { FileSpreadsheet, Printer } from 'lucide-react';
-import { FISCAL_MONTHS } from '../data/pcuCatalog';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CalendarRange,
+  CheckCircle2,
+  ChevronDown,
+  FileDown,
+  FileSpreadsheet,
+  Filter,
+  Loader2,
+  Printer,
+  RotateCcw,
+} from 'lucide-react';
+import { EXPENSE_CATEGORIES, FISCAL_MONTHS } from '../data/pcuCatalog';
 import { LedgerTransaction, PcuSettings } from '../types/accounting';
 import {
   computeAccrualStatement,
@@ -13,11 +24,16 @@ import {
   formatMoney,
   formatMoneyOrDash,
   formatThaiDateFull,
+  formatThaiDateShort,
   formatThaiDateWithWeekday,
   getMonthDateRangeLabel,
+  getMonthKey,
   getThaiMonthFull,
   getThaiYearBE,
 } from '../utils/accountingMath';
+import { exportSectionsToPdf, PdfSectionCapture } from '../utils/pdfExport';
+import { DateRangeAuditReport } from './DateRangeAuditReport';
+import { OfficialFormsPdfTemplates } from './OfficialFormsPdfTemplates';
 
 interface ReportsWorkspaceProps {
   settings: PcuSettings;
@@ -36,7 +52,35 @@ type ReportTab =
   | 'form401'
   | 'form404'
   | 'form407'
-  | 'remaining_balance';
+  | 'remaining_balance'
+  | 'date_range';
+
+function getMonthDateBounds(monthKey: string): { start: string; end: string } {
+  const [y, m] = monthKey.split('-').map(Number);
+  if (!y || !m) {
+    return { start: `${monthKey}-01`, end: `${monthKey}-28` };
+  }
+  const lastDay = new Date(y, m, 0).getDate();
+  return {
+    start: `${monthKey}-01`,
+    end: `${monthKey}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
+function getQuarterDateBounds(monthKey: string): { start: string; end: string } {
+  const [y, m] = monthKey.split('-').map(Number);
+  if (m >= 10) return { start: `${y}-10-01`, end: `${y}-12-31` };
+  if (m <= 3) return { start: `${y}-01-01`, end: `${y}-03-31` };
+  if (m <= 6) return { start: `${y}-04-01`, end: `${y}-06-30` };
+  return { start: `${y}-07-01`, end: `${y}-09-30` };
+}
+
+function toIsoLocalDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 const COMMITMENT_ITEMS: Array<{
   key: string;
@@ -74,6 +118,203 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<ReportTab>('monthly');
 
+  // Client-side PDF export state for Forms 401, 404, and 407
+  const form401PdfRef = useRef<HTMLDivElement | null>(null);
+  const form404PdfRef = useRef<HTMLDivElement | null>(null);
+  const form407PdfRef = useRef<HTMLDivElement | null>(null);
+  const pdfMenuRef = useRef<HTMLDivElement | null>(null);
+  const [pdfMenuOpen, setPdfMenuOpen] = useState(false);
+  const [exportingPdfKey, setExportingPdfKey] = useState<
+    null | 'form401' | 'form404' | 'form407' | 'bundle'
+  >(null);
+  const [pdfNotice, setPdfNotice] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!pdfMenuOpen) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        pdfMenuRef.current &&
+        !pdfMenuRef.current.contains(event.target as Node)
+      ) {
+        setPdfMenuOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPdfMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [pdfMenuOpen]);
+
+  useEffect(() => {
+    if (!pdfNotice) return;
+    const timer = window.setTimeout(() => setPdfNotice(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [pdfNotice]);
+
+  // Custom date range filter state
+  const initialBounds = useMemo(
+    () => getMonthDateBounds(selectedMonthKey),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const [dateRangeActive, setDateRangeActive] = useState(false);
+  const [rangeStart, setRangeStart] = useState(initialBounds.start);
+  const [rangeEnd, setRangeEnd] = useState(initialBounds.end);
+
+  const isValidDateRange = Boolean(
+    rangeStart && rangeEnd && rangeStart <= rangeEnd
+  );
+
+  const applyRangePreset = (start: string, end: string) => {
+    setRangeStart(start);
+    setRangeEnd(end);
+    setDateRangeActive(true);
+    if (getMonthKey(end) !== selectedMonthKey) {
+      const targetExists = FISCAL_MONTHS.some((m) => m.key === getMonthKey(end));
+      if (targetExists) onChangeMonth(getMonthKey(end));
+    }
+  };
+
+  const handleResetDateRange = () => {
+    const b = getMonthDateBounds(selectedMonthKey);
+    setRangeStart(b.start);
+    setRangeEnd(b.end);
+    setDateRangeActive(false);
+    if (activeTab === 'date_range') {
+      setActiveTab('monthly');
+    }
+  };
+
+  const handleApplyMonthPreset = () => {
+    const b = getMonthDateBounds(selectedMonthKey);
+    applyRangePreset(b.start, b.end);
+  };
+
+  const handleApplyQuarterPreset = () => {
+    const b = getQuarterDateBounds(selectedMonthKey);
+    applyRangePreset(b.start, b.end);
+  };
+
+  const handleApplyFiscalYearPreset = () => {
+    const first = getMonthDateBounds(FISCAL_MONTHS[0].key).start;
+    const last = getMonthDateBounds(
+      FISCAL_MONTHS[FISCAL_MONTHS.length - 1].key
+    ).end;
+    applyRangePreset(first, last);
+  };
+
+  const handleApplyLast30DaysPreset = () => {
+    const today = new Date();
+    const start = new Date(today);
+    start.setDate(today.getDate() - 29);
+    applyRangePreset(toIsoLocalDate(start), toIsoLocalDate(today));
+  };
+
+  const scopedTransactions = useMemo(() => {
+    if (!dateRangeActive || !isValidDateRange) return transactions;
+    return transactions.filter((t) => t.date <= rangeEnd);
+  }, [transactions, dateRangeActive, isValidDateRange, rangeEnd]);
+
+  const inRangeCount = useMemo(() => {
+    if (!isValidDateRange) return 0;
+    return transactions.filter((t) => t.date >= rangeStart && t.date <= rangeEnd)
+      .length;
+  }, [transactions, isValidDateRange, rangeStart, rangeEnd]);
+
+  // Expense category filter state
+  const [expenseCategoryFilter, setExpenseCategoryFilter] = useState<string>('all');
+  const [expenseSubCategoryFilter, setExpenseSubCategoryFilter] = useState<string>('all');
+
+  const selectedExpenseCategory = useMemo(
+    () =>
+      expenseCategoryFilter === 'all'
+        ? null
+        : EXPENSE_CATEGORIES.find((c) => c.code === expenseCategoryFilter) || null,
+    [expenseCategoryFilter]
+  );
+
+  const isExpenseFilterActive = expenseCategoryFilter !== 'all';
+
+  const handleSelectExpenseCategory = (code: string) => {
+    setExpenseCategoryFilter(code);
+    setExpenseSubCategoryFilter('all');
+  };
+
+  const handleClearExpenseFilter = () => {
+    setExpenseCategoryFilter('all');
+    setExpenseSubCategoryFilter('all');
+  };
+
+  const categoryFilteredTransactions = useMemo(() => {
+    if (!isExpenseFilterActive) return scopedTransactions;
+    return scopedTransactions.filter((t) => {
+      if (t.type !== 'expense') return true;
+      if (t.categoryCode !== expenseCategoryFilter) return false;
+      if (
+        expenseSubCategoryFilter !== 'all' &&
+        t.subCategoryCode !== expenseSubCategoryFilter
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    scopedTransactions,
+    isExpenseFilterActive,
+    expenseCategoryFilter,
+    expenseSubCategoryFilter,
+  ]);
+
+  const expenseFilterStats = useMemo(() => {
+    if (!isExpenseFilterActive) return null;
+    const pool =
+      activeTab === 'date_range' && isValidDateRange
+        ? transactions.filter(
+            (t) => t.type === 'expense' && t.date >= rangeStart && t.date <= rangeEnd
+          )
+        : scopedTransactions.filter(
+            (t) => t.type === 'expense' && getMonthKey(t.date) === selectedMonthKey
+          );
+    const allTotal = pool.reduce((s, t) => s + t.amount, 0);
+    const matched = pool.filter((t) => {
+      if (t.categoryCode !== expenseCategoryFilter) return false;
+      if (
+        expenseSubCategoryFilter !== 'all' &&
+        t.subCategoryCode !== expenseSubCategoryFilter
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const matchedTotal = matched.reduce((s, t) => s + t.amount, 0);
+    const sharePct = allTotal > 0 ? (matchedTotal / allTotal) * 100 : 0;
+    return {
+      count: matched.length,
+      total: matchedTotal,
+      allTotal,
+      sharePct,
+    };
+  }, [
+    isExpenseFilterActive,
+    activeTab,
+    isValidDateRange,
+    transactions,
+    rangeStart,
+    rangeEnd,
+    scopedTransactions,
+    selectedMonthKey,
+    expenseCategoryFilter,
+    expenseSubCategoryFilter,
+  ]);
+
   // Optional commitment amounts (รายการที่จะต้องจ่ายตามใบสั่งหรือสัญญา) & extra budget/revenue lines
   const [commitments, setCommitments] = useState<Record<string, number>>({});
   const [extraBudgetDesc, setExtraBudgetDesc] = useState('');
@@ -86,39 +327,55 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
   const dateRangeLabel = getMonthDateRangeLabel(selectedMonthKey);
 
   const monthly = useMemo(
-    () => computeMonthlyStatement(settings, transactions, selectedMonthKey),
-    [settings, transactions, selectedMonthKey]
+    () =>
+      computeMonthlyStatement(
+        settings,
+        categoryFilteredTransactions,
+        selectedMonthKey
+      ),
+    [settings, categoryFilteredTransactions, selectedMonthKey]
   );
 
   const accrual = useMemo(
-    () => computeAccrualStatement(settings, transactions, selectedMonthKey),
-    [settings, transactions, selectedMonthKey]
+    () =>
+      computeAccrualStatement(
+        settings,
+        categoryFilteredTransactions,
+        selectedMonthKey
+      ),
+    [settings, categoryFilteredTransactions, selectedMonthKey]
   );
 
   const voucherSummary = useMemo(
-    () => computeVoucherSummary(transactions, selectedMonthKey),
-    [transactions, selectedMonthKey]
+    () => computeVoucherSummary(categoryFilteredTransactions, selectedMonthKey),
+    [categoryFilteredTransactions, selectedMonthKey]
   );
 
   const form404 = useMemo(
-    () => computeForm404(settings, transactions, selectedMonthKey),
-    [settings, transactions, selectedMonthKey]
+    () =>
+      computeForm404(settings, categoryFilteredTransactions, selectedMonthKey),
+    [settings, categoryFilteredTransactions, selectedMonthKey]
   );
 
   const form401Days = useMemo(
-    () => computeForm401(settings, transactions, selectedMonthKey),
-    [settings, transactions, selectedMonthKey]
+    () =>
+      computeForm401(settings, categoryFilteredTransactions, selectedMonthKey),
+    [settings, categoryFilteredTransactions, selectedMonthKey]
   );
 
   const form407 = useMemo(
-    () => computeForm407(settings, transactions, selectedDate407),
-    [settings, transactions, selectedDate407]
+    () => computeForm407(settings, scopedTransactions, selectedDate407),
+    [settings, scopedTransactions, selectedDate407]
   );
 
   const remainingBalance = useMemo(
     () =>
-      computeRemainingBalanceReport(settings, transactions, selectedMonthKey),
-    [settings, transactions, selectedMonthKey]
+      computeRemainingBalanceReport(
+        settings,
+        scopedTransactions,
+        selectedMonthKey
+      ),
+    [settings, scopedTransactions, selectedMonthKey]
   );
 
   const totalCommitments = useMemo(
@@ -135,6 +392,92 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
   const totalRevenueFinal = stateRevenueAmount;
   const grandTotalRemaining =
     totalBudgetFinal + totalRevenueFinal + remainingBalance.totalNonBudget;
+
+  const handleExportPdf = async (
+    target: 'form401' | 'form404' | 'form407' | 'bundle'
+  ) => {
+    setPdfMenuOpen(false);
+    setPdfNotice(null);
+    setExportingPdfKey(target);
+
+    try {
+      const sections: PdfSectionCapture[] = [];
+      let filename = '';
+
+      if (target === 'form401' || target === 'bundle') {
+        if (!form401PdfRef.current) {
+          throw new Error('ไม่พบแบบฟอร์ม 401 สำหรับส่งออก PDF');
+        }
+        sections.push({
+          element: form401PdfRef.current,
+          orientation: 'landscape',
+          footerLabel: `บัญชีเงินสด แบบ 401 · ${settings.unitName} · เดือน${monthInfo.label}`,
+        });
+      }
+
+      if (target === 'form404' || target === 'bundle') {
+        if (!form404PdfRef.current) {
+          throw new Error('ไม่พบแบบฟอร์ม 404 สำหรับส่งออก PDF');
+        }
+        sections.push({
+          element: form404PdfRef.current,
+          orientation: 'landscape',
+          footerLabel: `ทะเบียนคุมเงินนอกงบประมาณ แบบ 404 · ${settings.unitName} · เดือน${monthInfo.label}`,
+        });
+      }
+
+      if (target === 'form407' || target === 'bundle') {
+        if (!form407PdfRef.current) {
+          throw new Error('ไม่พบแบบฟอร์ม 407 สำหรับส่งออก PDF');
+        }
+        sections.push({
+          element: form407PdfRef.current,
+          orientation: 'portrait',
+          footerLabel: `รายงานเงินคงเหลือประจำวัน แบบ 407 · ${settings.unitName} · ${formatThaiDateShort(selectedDate407)}`,
+        });
+      }
+
+      if (target === 'form401') {
+        filename = `PCU-แบบ401-${monthInfo.label}.pdf`;
+      } else if (target === 'form404') {
+        filename = `PCU-แบบ404-${monthInfo.label}.pdf`;
+      } else if (target === 'form407') {
+        filename = `PCU-แบบ407-${selectedDate407}.pdf`;
+      } else {
+        filename = `PCU-ชุดรายงาน-401-404-407-${monthInfo.label}.pdf`;
+      }
+
+      const { pageCount } = await exportSectionsToPdf(sections, filename);
+      const labelMap = {
+        form401: 'แบบ 401',
+        form404: 'แบบ 404',
+        form407: 'แบบ 407',
+        bundle: 'ชุดรายงาน 401 + 404 + 407',
+      };
+      setPdfNotice({
+        kind: 'success',
+        message: `ส่งออก PDF ${labelMap[target]} สำเร็จแล้ว (${pageCount} หน้า)`,
+      });
+    } catch (err) {
+      setPdfNotice({
+        kind: 'error',
+        message:
+          err instanceof Error
+            ? `ส่งออก PDF ไม่สำเร็จ: ${err.message}`
+            : 'เกิดข้อผิดพลาดในการสร้างไฟล์ PDF กรุณาลองใหม่อีกครั้ง',
+      });
+    } finally {
+      setExportingPdfKey(null);
+    }
+  };
+
+  const isExportingPdf = exportingPdfKey !== null;
+  const activePdfForm: 'form401' | 'form404' | 'form407' | null =
+    activeTab === 'form401' ||
+    activeTab === 'form404' ||
+    activeTab === 'form407'
+      ? activeTab
+      : null;
 
   return (
     <div className="space-y-5">
@@ -218,6 +561,21 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
           >
             รายงานประเภทเงินคงเหลือ
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDateRangeActive(true);
+              setActiveTab('date_range');
+            }}
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'date_range'
+                ? 'bg-teal-700 text-white shadow-xs'
+                : 'text-teal-800 hover:bg-teal-50/80'
+            }`}
+          >
+            <CalendarRange className="h-3.5 w-3.5" />
+            <span>ช่วงวันที่กำหนดเอง</span>
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -228,7 +586,7 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
               onChange={(e) => onChangeDate407(e.target.value)}
               className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800"
             />
-          ) : (
+          ) : activeTab !== 'date_range' ? (
             <select
               value={selectedMonthKey}
               onChange={(e) => onChangeMonth(e.target.value)}
@@ -240,7 +598,7 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
                 </option>
               ))}
             </select>
-          )}
+          ) : null}
 
           <button
             type="button"
@@ -250,6 +608,113 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
             <Printer className="h-3.5 w-3.5" />
             <span>พิมพ์รายงาน</span>
           </button>
+
+          {/* Export Official Forms (401 / 404 / 407) to PDF */}
+          <div ref={pdfMenuRef} className="relative inline-flex">
+            <button
+              type="button"
+              disabled={isExportingPdf}
+              onClick={() => {
+                if (activePdfForm) {
+                  void handleExportPdf(activePdfForm);
+                } else {
+                  setPdfMenuOpen((prev) => !prev);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-l-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isExportingPdf ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-teal-700" />
+              ) : (
+                <FileDown className="h-3.5 w-3.5 text-teal-700" />
+              )}
+              <span>
+                {isExportingPdf
+                  ? 'กำลังสร้าง PDF...'
+                  : activePdfForm
+                    ? `ส่งออก PDF ${activePdfForm.replace('form', 'แบบ ')}`
+                    : 'ส่งออก PDF'}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={isExportingPdf}
+              aria-label="เลือกแบบฟอร์มที่ต้องการส่งออก PDF"
+              aria-expanded={pdfMenuOpen}
+              onClick={() => setPdfMenuOpen((prev) => !prev)}
+              className="inline-flex items-center rounded-r-lg border border-l-0 border-slate-200 bg-white px-1.5 py-1.5 text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <ChevronDown className="h-3.5 w-3.5" />
+            </button>
+
+            {pdfMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-full z-30 mt-1.5 w-72 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg"
+              >
+                <div className="px-2.5 py-1.5 text-[11px] font-semibold text-slate-500">
+                  ส่งออกเอกสารทางการเป็นไฟล์ PDF
+                </div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleExportPdf('form401')}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-800 hover:bg-slate-100"
+                >
+                  <div>
+                    <p className="font-semibold">แบบ 401 — บัญชีเงินสด</p>
+                    <p className="text-[11px] text-slate-500">
+                      เดือน{monthInfo.label} · A4 แนวนอน
+                    </p>
+                  </div>
+                  <FileDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleExportPdf('form404')}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-800 hover:bg-slate-100"
+                >
+                  <div>
+                    <p className="font-semibold">แบบ 404 — คุมเงินนอกงบฯ</p>
+                    <p className="text-[11px] text-slate-500">
+                      เดือน{monthInfo.label} · A4 แนวนอน
+                    </p>
+                  </div>
+                  <FileDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleExportPdf('form407')}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs text-slate-800 hover:bg-slate-100"
+                >
+                  <div>
+                    <p className="font-semibold">แบบ 407 — เงินคงเหลือประจำวัน</p>
+                    <p className="text-[11px] text-slate-500">
+                      {formatThaiDateShort(selectedDate407)} · A4 แนวตั้ง
+                    </p>
+                  </div>
+                  <FileDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                </button>
+                <div className="my-1 border-t border-slate-200" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleExportPdf('bundle')}
+                  className="flex w-full items-center justify-between rounded-lg bg-teal-50/70 px-2.5 py-2 text-left text-xs text-teal-900 hover:bg-teal-50"
+                >
+                  <div>
+                    <p className="font-semibold">รวมชุด 401 + 404 + 407</p>
+                    <p className="text-[11px] text-teal-700">
+                      รวมเป็นไฟล์ PDF เดียวพร้อมหน้าจัดแนวอัตโนมัติ
+                    </p>
+                  </div>
+                  <FileDown className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+                </button>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -261,6 +726,299 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
           </button>
         </div>
       </div>
+
+      {pdfNotice && (
+        <div
+          role="status"
+          className={`no-print flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-medium ${
+            pdfNotice.kind === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-800'
+          }`}
+        >
+          {pdfNotice.kind === 'success' ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+          ) : (
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+          )}
+          <span>{pdfNotice.message}</span>
+        </div>
+      )}
+
+      {/* Date Range Picker Filter Bar */}
+      <div className="no-print rounded-xl border border-slate-200 bg-white px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={handleResetDateRange}
+                className={`whitespace-nowrap rounded-md px-2.5 py-1 transition-colors ${
+                  !dateRangeActive
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                รายเดือนปกติ
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDateRangeActive(true);
+                  setActiveTab('date_range');
+                }}
+                className={`whitespace-nowrap rounded-md px-2.5 py-1 transition-colors ${
+                  dateRangeActive
+                    ? 'bg-white text-teal-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                กำหนดช่วงวันที่
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
+              <label className="inline-flex items-center gap-1.5">
+                <span className="font-medium text-slate-500">ตั้งแต่วันที่</span>
+                <input
+                  type="date"
+                  value={rangeStart}
+                  onChange={(e) => {
+                    setRangeStart(e.target.value);
+                    setDateRangeActive(true);
+                  }}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
+                />
+              </label>
+              <span className="text-slate-400">–</span>
+              <label className="inline-flex items-center gap-1.5">
+                <span className="font-medium text-slate-500">ถึงวันที่</span>
+                <input
+                  type="date"
+                  value={rangeEnd}
+                  onChange={(e) => {
+                    setRangeEnd(e.target.value);
+                    setDateRangeActive(true);
+                  }}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleApplyMonthPreset}
+              className="whitespace-nowrap rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+            >
+              เดือนที่เลือก
+            </button>
+            <button
+              type="button"
+              onClick={handleApplyQuarterPreset}
+              className="whitespace-nowrap rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+            >
+              ไตรมาสนี้
+            </button>
+            <button
+              type="button"
+              onClick={handleApplyFiscalYearPreset}
+              className="whitespace-nowrap rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+            >
+              ทั้งปีงบฯ
+            </button>
+            <button
+              type="button"
+              onClick={handleApplyLast30DaysPreset}
+              className="whitespace-nowrap rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+            >
+              30 วันล่าสุด
+            </button>
+            {dateRangeActive && (
+              <button
+                type="button"
+                onClick={handleResetDateRange}
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>ล้างตัวกรอง</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Unboxed status metadata line */}
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+          {!isValidDateRange ? (
+            <span className="font-medium text-rose-600">
+              ช่วงวันที่ไม่ถูกต้อง กรุณาเลือกวันเริ่มต้นน้อยกว่าหรือเท่ากับวันสิ้นสุด
+            </span>
+          ) : dateRangeActive ? (
+            <>
+              <span className="font-medium text-teal-800">
+                กำลังกรองข้อมูลช่วงวันที่ {formatThaiDateShort(rangeStart)} –{' '}
+                {formatThaiDateShort(rangeEnd)}
+              </span>
+              <span className="text-slate-300">·</span>
+              <span className="text-slate-600">
+                พบ {inRangeCount} รายการในช่วงที่เลือก
+              </span>
+              {activeTab !== 'date_range' && (
+                <>
+                  <span className="text-slate-300">·</span>
+                  <span className="text-slate-500">
+                    รายงานแบบฟอร์มมาตรฐานจำกัดข้อมูลสะสมไม่เกิน{' '}
+                    {formatThaiDateShort(rangeEnd)}
+                  </span>
+                  <span className="text-slate-300">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('date_range')}
+                    className="font-semibold text-teal-700 underline underline-offset-2 hover:text-teal-900"
+                  >
+                    ดูสรุปเฉพาะช่วงวันที่
+                  </button>
+                </>
+              )}
+            </>
+          ) : (
+            <span className="text-slate-500">
+              โหมดแสดงรายงานประจำเดือนปกติ · เลือกช่วงวันที่หรือปุ่มลัดด้านบนเพื่อตรวจสอบข้อมูลย้อนหลังเฉพาะช่วง
+            </span>
+          )}
+        </div>
+
+        {/* Expense Category Drill-Down Filter Row */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <div className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+              <Filter className="h-3.5 w-3.5 text-teal-700" />
+              <span>หมวดหมู่ค่าใช้จ่าย</span>
+            </div>
+
+            <select
+              value={expenseCategoryFilter}
+              onChange={(e) => handleSelectExpenseCategory(e.target.value)}
+              aria-label="กรองตามหมวดหมู่ค่าใช้จ่าย"
+              className={`max-w-[300px] rounded-lg border px-2.5 py-1.5 text-xs font-medium focus:border-teal-600 focus:outline-none ${
+                isExpenseFilterActive
+                  ? 'border-teal-400 bg-teal-50/70 text-teal-950'
+                  : 'border-slate-200 bg-slate-50 text-slate-800'
+              }`}
+            >
+              <option value="all">ทุกหมวดหมู่ค่าใช้จ่าย (แสดงทั้งหมด)</option>
+              {EXPENSE_CATEGORIES.map((cat) => (
+                <option key={cat.code} value={cat.code}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+
+            {selectedExpenseCategory && selectedExpenseCategory.subItems.length > 0 && (
+              <select
+                value={expenseSubCategoryFilter}
+                onChange={(e) => setExpenseSubCategoryFilter(e.target.value)}
+                aria-label="กรองตามหมวดย่อยค่าใช้จ่าย"
+                className="max-w-[260px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
+              >
+                <option value="all">ทุกหมวดย่อย</option>
+                {selectedExpenseCategory.subItems.map((sub) => (
+                  <option key={sub.code} value={sub.code}>
+                    {sub.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {isExpenseFilterActive && (
+              <button
+                type="button"
+                onClick={handleClearExpenseFilter}
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>ล้างหมวดหมู่</span>
+              </button>
+            )}
+          </div>
+
+          {isExpenseFilterActive && expenseFilterStats ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-700">
+              <span>
+                พบ{' '}
+                <strong className="font-mono-num text-slate-900 tabular-nums">
+                  {expenseFilterStats.count}
+                </strong>{' '}
+                รายการ
+              </span>
+              <span className="text-slate-300">·</span>
+              <span>
+                รวม{' '}
+                <strong className="font-mono-num text-rose-700 tabular-nums">
+                  {formatMoney(expenseFilterStats.total)}
+                </strong>{' '}
+                บาท
+              </span>
+              <span className="text-slate-300">·</span>
+              <span>
+                <strong className="font-mono-num text-slate-900 tabular-nums">
+                  {expenseFilterStats.sharePct.toFixed(1)}%
+                </strong>{' '}
+                ของรายจ่าย{activeTab === 'date_range' ? 'ช่วงที่เลือก' : 'เดือนนี้'}
+              </span>
+              {activeTab !== 'date_range' && (
+                <>
+                  <span className="text-slate-300">·</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDateRangeActive(true);
+                      setActiveTab('date_range');
+                    }}
+                    className="font-semibold text-teal-700 underline underline-offset-2 hover:text-teal-900"
+                  >
+                    เจาะลึกรายการหมวดนี้
+                  </button>
+                </>
+              )}
+            </div>
+          ) : (
+            <span className="text-[11px] text-slate-500">
+              เลือกหมวดค่าใช้จ่ายเพื่อเจาะลึกตรวจสอบรายจ่ายและใบสำคัญเฉพาะประเภท
+            </span>
+          )}
+        </div>
+      </div>
+
+      {isExpenseFilterActive &&
+        activeTab !== 'date_range' &&
+        activeTab !== 'form407' &&
+        activeTab !== 'remaining_balance' && (
+          <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900">
+            <span>
+              กำลังกรองเฉพาะรายจ่ายหมวด{' '}
+              <strong>{selectedExpenseCategory?.name || expenseCategoryFilter}</strong>
+              {expenseSubCategoryFilter !== 'all' &&
+                selectedExpenseCategory?.subItems.find(
+                  (s) => s.code === expenseSubCategoryFilter
+                ) && (
+                  <>
+                    {' '}
+                    ({selectedExpenseCategory.subItems.find((s) => s.code === expenseSubCategoryFilter)?.name})
+                  </>
+                )}{' '}
+              — ยอดคงเหลือบัญชีจริง (แบบ 407 / เงินคงเหลือ) ยังคงคำนวณครบทุกหมวดตามปกติ
+            </span>
+            <button
+              type="button"
+              onClick={handleClearExpenseFilter}
+              className="whitespace-nowrap font-semibold text-amber-950 underline underline-offset-2 hover:text-amber-800"
+            >
+              แสดงทุกหมวดหมู่
+            </button>
+          </div>
+        )}
 
       {/* 1. Standard Monthly Statement */}
       {activeTab === 'monthly' && (
@@ -1543,6 +2301,40 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
           </div>
         </div>
       )}
+
+      {/* 8. Custom Date Range Audit Report */}
+      {activeTab === 'date_range' && (
+        isValidDateRange ? (
+          <DateRangeAuditReport
+            settings={settings}
+            transactions={transactions}
+            startDate={rangeStart}
+            endDate={rangeEnd}
+            expenseCategoryFilter={expenseCategoryFilter}
+            expenseSubCategoryFilter={expenseSubCategoryFilter}
+          />
+        ) : (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-5 py-8 text-center text-xs text-rose-700">
+            ช่วงวันที่ไม่ถูกต้อง กรุณาเลือกวันเริ่มต้นน้อยกว่าหรือเท่ากับวันสิ้นสุดเพื่อแสดงรายงาน
+          </div>
+        )
+      )}
+
+      {/* Off-screen fixed-width A4 templates for crisp frontend PDF export */}
+      <OfficialFormsPdfTemplates
+        refsMap={{
+          form401Ref: form401PdfRef,
+          form404Ref: form404PdfRef,
+          form407Ref: form407PdfRef,
+        }}
+        settings={settings}
+        monthLabel={monthInfo.label}
+        dateRangeLabel={dateRangeLabel}
+        selectedDate407={selectedDate407}
+        form401Days={form401Days}
+        form404={form404}
+        form407={form407}
+      />
     </div>
   );
 };

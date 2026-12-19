@@ -2,9 +2,12 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeftRight,
+  Banknote,
   Calculator,
   CheckCircle2,
   Edit3,
+  FileCheck2,
+  Landmark,
   Plus,
   Search,
   Sparkles,
@@ -35,6 +38,7 @@ import {
   sortTransactionsChronological,
 } from '../utils/accountingMath';
 import { ConfirmModal } from './ConfirmModal';
+import { CashBankDailyJournal } from './CashBankDailyJournal';
 
 type WhtRateOption = 0 | 1 | 3;
 
@@ -140,8 +144,11 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
   const [autoRecordWhtIncome, setAutoRecordWhtIncome] =
     useState<boolean>(false);
 
-  // Table Filters
+  // Table Filters & View Mode
+  const [historyViewMode, setHistoryViewMode] = useState<'list' | 'cash_bank_journal'>('list');
   const [filterType, setFilterType] = useState<'all' | TransactionType>('all');
+  const [filterChannel, setFilterChannel] = useState<'all' | PaymentMethod>('all');
+  const [filterBankId, setFilterBankId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [pendingDeleteTx, setPendingDeleteTx] =
     useState<LedgerTransaction | null>(null);
@@ -273,11 +280,101 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
     [transactions]
   );
 
+  const liveLiquidityPreview = useMemo(() => {
+    const snap = accountBalances.find((s) => s.account.id === bankAccountId);
+    if (!snap) return null;
+
+    // Exclude original editing tx effect so preview reflects net replacement
+    let beforeCash = snap.cashInHand;
+    let beforeBank = snap.bankBalance;
+    if (editingTx && editingTx.bankAccountId === bankAccountId) {
+      if (editingTx.type === 'income') {
+        if (editingTx.paymentMethod === 'cash') beforeCash -= editingTx.amount;
+        else beforeBank -= editingTx.amount;
+      } else if (editingTx.type === 'expense') {
+        if (editingTx.paymentMethod === 'cash') beforeCash += editingTx.amount;
+        else beforeBank += editingTx.amount;
+      } else if (editingTx.type === 'transfer') {
+        if (editingTx.transferDirection === 'cash_to_bank') {
+          beforeCash += editingTx.amount;
+          beforeBank -= editingTx.amount;
+        } else if (editingTx.transferDirection === 'bank_to_cash') {
+          beforeBank += editingTx.amount;
+          beforeCash -= editingTx.amount;
+        }
+      }
+    }
+
+    const numericAmount = Number(amount);
+    const amt = !Number.isNaN(numericAmount) && numericAmount > 0 ? numericAmount : 0;
+
+    let deltaCash = 0;
+    let deltaBank = 0;
+    if (amt > 0) {
+      if (txType === 'income') {
+        if (paymentMethod === 'cash') deltaCash = amt;
+        else deltaBank = amt;
+      } else if (txType === 'expense') {
+        if (paymentMethod === 'cash') deltaCash = -amt;
+        else deltaBank = -amt;
+      } else if (txType === 'transfer') {
+        if (transferDirection === 'cash_to_bank') {
+          deltaCash = -amt;
+          deltaBank = amt;
+        } else {
+          deltaBank = -amt;
+          deltaCash = amt;
+        }
+      }
+
+      if (
+        !editingTx &&
+        txType === 'expense' &&
+        autoRecordWhtIncome &&
+        whtRate > 0 &&
+        whtCalculation.whtAmount > 0
+      ) {
+        if (paymentMethod === 'cash') deltaCash += whtCalculation.whtAmount;
+        else deltaBank += whtCalculation.whtAmount;
+      }
+    }
+
+    const afterCash = beforeCash + deltaCash;
+    const afterBank = beforeBank + deltaBank;
+
+    return {
+      accountName: `ธ.${snap.account.order} ${snap.account.name}`,
+      beforeCash,
+      beforeBank,
+      afterCash,
+      afterBank,
+      deltaCash,
+      deltaBank,
+      hasAmount: amt > 0,
+    };
+  }, [
+    accountBalances,
+    bankAccountId,
+    editingTx,
+    amount,
+    txType,
+    paymentMethod,
+    transferDirection,
+    autoRecordWhtIncome,
+    whtRate,
+    whtCalculation.whtAmount,
+  ]);
+
   const filteredTransactions = useMemo(() => {
     const sorted = sortTransactionsChronological(transactions).reverse();
     return sorted.filter((tx) => {
       if (getMonthKey(tx.date) !== selectedMonthKey) return false;
       if (filterType !== 'all' && tx.type !== filterType) return false;
+      if (filterBankId !== 'all' && tx.bankAccountId !== filterBankId) return false;
+      if (filterChannel !== 'all') {
+        if (tx.type === 'transfer') return false;
+        if (tx.paymentMethod !== filterChannel) return false;
+      }
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
         const catText = getCategoryLabel(
@@ -294,7 +391,14 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
       }
       return true;
     });
-  }, [transactions, selectedMonthKey, filterType, searchQuery]);
+  }, [
+    transactions,
+    selectedMonthKey,
+    filterType,
+    filterBankId,
+    filterChannel,
+    searchQuery,
+  ]);
 
   const resetForm = () => {
     setEditingTx(null);
@@ -599,43 +703,86 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
           </button>
         </div>
 
-        {/* Segmented Type Selector */}
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1">
-            <button
-              type="button"
-              onClick={() => handleTypeSwitch('income')}
-              className={`whitespace-nowrap rounded-md px-4 py-1.5 text-xs font-semibold transition-colors ${
-                txType === 'income'
-                  ? 'bg-white text-emerald-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              รายรับเงินบำรุง
-            </button>
-            <button
-              type="button"
-              onClick={() => handleTypeSwitch('expense')}
-              className={`whitespace-nowrap rounded-md px-4 py-1.5 text-xs font-semibold transition-colors ${
-                txType === 'expense'
-                  ? 'bg-white text-rose-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              รายจ่ายเงินบำรุง
-            </button>
-            <button
-              type="button"
-              onClick={() => handleTypeSwitch('transfer')}
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-4 py-1.5 text-xs font-semibold transition-colors ${
-                txType === 'transfer'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <ArrowLeftRight className="h-3.5 w-3.5" />
-              <span>ฝาก - ถอนเงินสด</span>
-            </button>
+        {/* Segmented Type Selector + Cash/Bank Channel Selector */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => handleTypeSwitch('income')}
+                className={`whitespace-nowrap rounded-md px-4 py-1.5 text-xs font-semibold transition-colors ${
+                  txType === 'income'
+                    ? 'bg-white text-emerald-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                รายรับเงินบำรุง
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTypeSwitch('expense')}
+                className={`whitespace-nowrap rounded-md px-4 py-1.5 text-xs font-semibold transition-colors ${
+                  txType === 'expense'
+                    ? 'bg-white text-rose-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                รายจ่ายเงินบำรุง
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTypeSwitch('transfer')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-4 py-1.5 text-xs font-semibold transition-colors ${
+                  txType === 'transfer'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+                <span>ฝาก - ถอนเงินสด</span>
+              </button>
+            </div>
+
+            {txType !== 'transfer' && (
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('cash')}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 font-semibold transition-colors ${
+                    paymentMethod === 'cash'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Banknote className="h-3.5 w-3.5" />
+                  <span>เงินสดในมือ</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('bank')}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 font-semibold transition-colors ${
+                    paymentMethod === 'bank'
+                      ? 'bg-sky-700 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Landmark className="h-3.5 w-3.5" />
+                  <span>เงินฝากธนาคาร / e-Pay</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod('cheque')}
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 font-semibold transition-colors ${
+                    paymentMethod === 'cheque'
+                      ? 'bg-slate-800 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <FileCheck2 className="h-3.5 w-3.5" />
+                  <span>เช็ค</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {formNotice && (
@@ -1009,6 +1156,83 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
             </div>
           )}
 
+          {/* Live Cash & Bank Liquidity Impact Preview */}
+          {liveLiquidityPreview && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs md:col-span-12">
+              <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+                <div className="font-semibold text-slate-700">
+                  ผลกระทบยอดคงเหลือ ({liveLiquidityPreview.accountName}):
+                </div>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <Banknote className="h-3.5 w-3.5 text-amber-700" />
+                    <span className="text-slate-600">เงินสดในมือ:</span>
+                    <span className="font-mono-num font-semibold text-slate-800 tabular-nums">
+                      {formatMoney(liveLiquidityPreview.beforeCash)}
+                    </span>
+                    {liveLiquidityPreview.deltaCash !== 0 && (
+                      <>
+                        <span className="text-slate-400">→</span>
+                        <span
+                          className={`font-mono-num font-bold tabular-nums ${
+                            liveLiquidityPreview.afterCash < 0
+                              ? 'text-rose-700'
+                              : liveLiquidityPreview.deltaCash > 0
+                                ? 'text-emerald-700'
+                                : 'text-amber-900'
+                          }`}
+                        >
+                          {formatMoney(liveLiquidityPreview.afterCash)}
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <Landmark className="h-3.5 w-3.5 text-sky-700" />
+                    <span className="text-slate-600">เงินฝากธนาคาร:</span>
+                    <span className="font-mono-num font-semibold text-slate-800 tabular-nums">
+                      {formatMoney(liveLiquidityPreview.beforeBank)}
+                    </span>
+                    {liveLiquidityPreview.deltaBank !== 0 && (
+                      <>
+                        <span className="text-slate-400">→</span>
+                        <span
+                          className={`font-mono-num font-bold tabular-nums ${
+                            liveLiquidityPreview.afterBank < 0
+                              ? 'text-rose-700'
+                              : liveLiquidityPreview.deltaBank > 0
+                                ? 'text-emerald-700'
+                                : 'text-sky-900'
+                          }`}
+                        >
+                          {formatMoney(liveLiquidityPreview.afterBank)}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+              {liveLiquidityPreview.hasAmount &&
+                (liveLiquidityPreview.afterCash < 0 ||
+                  liveLiquidityPreview.afterBank < 0) && (
+                  <p className="mt-1.5 flex items-center gap-1.5 text-[11px] font-medium text-rose-700">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      คำเตือน: หลังบันทึกรายการนี้
+                      {liveLiquidityPreview.afterCash < 0 && ' ยอดเงินสดในมือจะติดลบ'}
+                      {liveLiquidityPreview.afterCash < 0 &&
+                        liveLiquidityPreview.afterBank < 0 &&
+                        ' และ'}
+                      {liveLiquidityPreview.afterBank < 0 &&
+                        ' ยอดเงินฝากธนาคารจะติดลบ'}{' '}
+                      กรุณาตรวจสอบช่องทางเงินหรือบันทึกรายการฝาก-ถอนก่อน
+                    </span>
+                  </p>
+                )}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1 md:col-span-12">
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <span>ผู้บันทึก/ผู้ออกใบเสร็จ:</span>
@@ -1042,12 +1266,14 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
         </form>
       </section>
 
-      {/* Transactions Ledger Table */}
+      {/* Transactions Ledger Table / Separate Cash & Bank Daily Liquidity Journal */}
       <section className="rounded-xl border border-slate-200 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 px-5 py-4">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="text-sm font-semibold text-slate-900">
-              ประวัติรายการรับ - จ่าย
+              {historyViewMode === 'list'
+                ? 'ประวัติรายการรับ - จ่าย'
+                : 'สมุดรายวันเงินสดและเงินฝากธนาคารแยกประเภท'}
             </h2>
             <select
               value={selectedMonthKey}
@@ -1063,62 +1289,140 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
                 </option>
               ))}
             </select>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-semibold">
               <button
                 type="button"
-                onClick={() => setFilterType('all')}
-                className={`whitespace-nowrap rounded-md px-3 py-1 font-medium ${
-                  filterType === 'all'
+                onClick={() => setHistoryViewMode('list')}
+                className={`whitespace-nowrap rounded-md px-3 py-1 transition-colors ${
+                  historyViewMode === 'list'
                     ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                ทั้งหมด
+                รายการทั่วไป
               </button>
               <button
                 type="button"
-                onClick={() => setFilterType('income')}
-                className={`whitespace-nowrap rounded-md px-3 py-1 font-medium ${
-                  filterType === 'income'
-                    ? 'bg-white text-emerald-700 shadow-xs'
-                    : 'text-slate-600'
+                onClick={() => setHistoryViewMode('cash_bank_journal')}
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1 transition-colors ${
+                  historyViewMode === 'cash_bank_journal'
+                    ? 'bg-teal-700 text-white shadow-xs'
+                    : 'text-teal-800 hover:bg-teal-50/70'
                 }`}
               >
-                รายรับ
+                <ArrowLeftRight className="h-3.5 w-3.5" />
+                <span>แยกเงินสด / เงินฝากธนาคาร</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setFilterType('expense')}
-                className={`whitespace-nowrap rounded-md px-3 py-1 font-medium ${
-                  filterType === 'expense'
-                    ? 'bg-white text-rose-700 shadow-xs'
-                    : 'text-slate-600'
-                }`}
-              >
-                รายจ่าย
-              </button>
-            </div>
-
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-slate-400" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="ค้นหารายการ / เลขที่เอกสาร"
-                className="w-52 rounded-lg border border-slate-200 py-1.5 pr-3 pl-8 text-xs text-slate-800 focus:border-teal-600 focus:outline-none"
-              />
             </div>
           </div>
+
+          {historyViewMode === 'list' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setFilterType('all')}
+                  className={`whitespace-nowrap rounded-md px-2.5 py-1 font-medium ${
+                    filterType === 'all'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  ทั้งหมด
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterType('income')}
+                  className={`whitespace-nowrap rounded-md px-2.5 py-1 font-medium ${
+                    filterType === 'income'
+                      ? 'bg-white text-emerald-700 shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  รายรับ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterType('expense')}
+                  className={`whitespace-nowrap rounded-md px-2.5 py-1 font-medium ${
+                    filterType === 'expense'
+                      ? 'bg-white text-rose-700 shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  รายจ่าย
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterType('transfer');
+                    setFilterChannel('all');
+                  }}
+                  className={`whitespace-nowrap rounded-md px-2.5 py-1 font-medium ${
+                    filterType === 'transfer'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  ฝาก-ถอน
+                </button>
+              </div>
+
+              <select
+                value={filterChannel}
+                onChange={(e) =>
+                  setFilterChannel(e.target.value as 'all' | PaymentMethod)
+                }
+                aria-label="กรองตามช่องทางเงิน"
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
+              >
+                <option value="all">ทุกช่องทางเงิน</option>
+                <option value="cash">เฉพาะเงินสด</option>
+                <option value="bank">เฉพาะเงินฝากธนาคาร</option>
+                <option value="cheque">เฉพาะเช็ค</option>
+              </select>
+
+              <select
+                value={filterBankId}
+                onChange={(e) => setFilterBankId(e.target.value)}
+                aria-label="กรองตามบัญชีธนาคาร"
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
+              >
+                <option value="all">ทุกบัญชี</option>
+                {settings.bankAccounts.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    ธ.{b.order} {b.name}
+                  </option>
+                ))}
+              </select>
+
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="ค้นหารายการ / เลขที่เอกสาร"
+                  className="w-48 rounded-lg border border-slate-200 py-1.5 pr-3 pl-8 text-xs text-slate-800 focus:border-teal-600 focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
         </div>
 
-        {filteredTransactions.length === 0 ? (
+        {historyViewMode === 'cash_bank_journal' ? (
+          <CashBankDailyJournal
+            settings={settings}
+            transactions={transactions}
+            selectedMonthKey={selectedMonthKey}
+            selectedBankFilter={filterBankId}
+            onChangeBankFilter={setFilterBankId}
+          />
+        ) : filteredTransactions.length === 0 ? (
           <div className="px-6 py-12 text-center">
             <p className="text-sm font-medium text-slate-700">
-              ไม่มีรายการรับ-จ่ายในเดือนที่เลือก
+              ไม่มีรายการรับ-จ่ายในเดือนที่เลือกตามตัวกรอง
             </p>
             <p className="mt-1 text-xs text-slate-500">
               กรอกข้อมูลจากแบบฟอร์มด้านบน หรือใช้ AI ช่วยอ่านใบเสร็จเพื่อเพิ่มรายการแรกของเดือน
@@ -1145,11 +1449,23 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
                     (b) => b.id === tx.bankAccountId
                   );
                   const payLabel =
-                    tx.paymentMethod === 'cash'
-                      ? 'เงินสด'
-                      : tx.paymentMethod === 'cheque'
-                      ? `เช็ค ${tx.chequeNo || ''}`
-                      : 'โอน/e-Pay';
+                    tx.type === 'transfer'
+                      ? tx.transferDirection === 'cash_to_bank'
+                        ? 'ฝากสดเข้าธ.'
+                        : 'ถอนสดจากธ.'
+                      : tx.paymentMethod === 'cash'
+                        ? 'เงินสด'
+                        : tx.paymentMethod === 'cheque'
+                          ? `เช็ค ${tx.chequeNo || ''}`
+                          : 'เงินฝากธนาคาร';
+                  const payColor =
+                    tx.type === 'transfer'
+                      ? 'text-slate-700'
+                      : tx.paymentMethod === 'cash'
+                        ? 'text-amber-800'
+                        : tx.paymentMethod === 'cheque'
+                          ? 'text-slate-700'
+                          : 'text-sky-800';
                   return (
                     <tr key={tx.id} className="hover:bg-slate-50/70">
                       <td className="whitespace-nowrap px-4 py-2.5 text-slate-700">
@@ -1174,8 +1490,12 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
                           </div>
                         )}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-2.5 text-slate-500">
-                        {payLabel} · ธ.{bank?.order || 1}
+                      <td className="whitespace-nowrap px-4 py-2.5">
+                        <span className={`font-semibold ${payColor}`}>
+                          {payLabel}
+                        </span>
+                        <span className="text-slate-400"> · </span>
+                        <span className="text-slate-600">ธ.{bank?.order || 1}</span>
                       </td>
                       <td className="font-mono-num whitespace-nowrap px-4 py-2.5 text-right font-medium text-emerald-700 tabular-nums">
                         {tx.type === 'income' ? formatMoney(tx.amount) : ''}

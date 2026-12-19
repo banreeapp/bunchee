@@ -48,6 +48,7 @@ import { ExpenseBreakdownPieChart } from './ExpenseBreakdownPieChart';
 import { RemainingBudgetPanel } from './RemainingBudgetPanel';
 import { AnnualBudgetTrendChart } from './AnnualBudgetTrendChart';
 import { TaxCalendarWidget } from './TaxCalendarWidget';
+import { SixMonthTrendChart } from './SixMonthTrendChart';
 
 interface DashboardWorkspaceProps {
   settings: PcuSettings;
@@ -843,6 +844,13 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
           })}
         </div>
       </section>
+
+      {/* 6-Month Rolling Income vs Expense Trend LineChart */}
+      <SixMonthTrendChart
+        filteredTransactions={filteredTxs}
+        selectedMonthKey={selectedMonthKey}
+        onSelectMonth={onChangeMonth}
+      />
 
       {/* Deep-Dive Expense Category Pie Chart Dashboard */}
       <ExpenseBreakdownPieChart
