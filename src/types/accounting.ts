@@ -94,6 +94,12 @@ export interface QuarterlyBudgetTarget {
   categoryBudgets?: Record<string, number>;
 }
 
+export interface PreviousFiscalMonthEntry {
+  fiscalMonthIndex: number; // 0 = ต.ค., 1 = พ.ย., ..., 11 = ก.ย.
+  income: number;
+  expense: number;
+}
+
 export interface PcuSettings {
   unitName: string;
   address: string;
@@ -111,6 +117,7 @@ export interface PcuSettings {
   backupSync?: BackupSyncSettings;
   quarterlyBudgets?: QuarterlyBudgetTarget[];
   safetyBalanceThreshold?: number; // เกณฑ์เงินคงเหลือขั้นต่ำรวมทุกบัญชี (บาท)
+  previousFiscalMonthlyTotals?: PreviousFiscalMonthEntry[]; // ยอดรายรับ-รายจ่ายรายเดือนของปีงบประมาณก่อนหน้า
 }
 
 export interface SubCategoryItem {

@@ -50,6 +50,8 @@ import { RemainingBudgetPanel } from './RemainingBudgetPanel';
 import { AnnualBudgetTrendChart } from './AnnualBudgetTrendChart';
 import { TaxCalendarWidget } from './TaxCalendarWidget';
 import { SixMonthTrendChart } from './SixMonthTrendChart';
+import { MaintenanceFundExpenseChart } from './MaintenanceFundExpenseChart';
+import { YoYFiscalComparisonChart } from './YoYFiscalComparisonChart';
 import {
   BalanceSafetyAlertBanner,
   evaluateBalanceSafety,
@@ -939,6 +941,24 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
         filteredTransactions={filteredTxs}
         selectedMonthKey={selectedMonthKey}
         onSelectMonth={onChangeMonth}
+      />
+
+      {/* Year-over-Year Comparison vs Previous Fiscal Year */}
+      <YoYFiscalComparisonChart
+        settings={settings}
+        filteredTransactions={filteredTxs}
+        selectedMonthKey={selectedMonthKey}
+        onSelectMonth={onChangeMonth}
+        onUpdateSettings={onUpdateSettings}
+      />
+
+      {/* Maintenance Fund Expense Proportions & Budget Comparison (Recharts Donut + Bar) */}
+      <MaintenanceFundExpenseChart
+        settings={settings}
+        filteredTransactions={filteredTxs}
+        selectedMonthKey={selectedMonthKey}
+        onSelectMonth={onChangeMonth}
+        onNavigate={onNavigate}
       />
 
       {/* Deep-Dive Expense Category Pie Chart Dashboard */}
