@@ -17,6 +17,7 @@ import {
   Settings,
   Sparkles,
   WifiOff,
+  X,
 } from 'lucide-react';
 import {
   DEFAULT_PCU_SETTINGS,
@@ -402,7 +403,6 @@ export default function App() {
       setUser(res.user);
       setAccessToken(res.accessToken);
     } catch (err: unknown) {
-      console.error('Google Sign-In failed:', err);
       const code =
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code?: string }).code)
@@ -416,7 +416,13 @@ export default function App() {
           'เบราว์เซอร์บล็อกหน้าต่างเข้าสู่ระบบ (Pop-up) กรุณาอนุญาต Pop-up สำหรับเว็บไซต์นี้แล้วกดลองใหม่อีกครั้ง'
         );
       } else if (code === 'auth/popup-closed-by-user') {
-        setAuthError('ปิดหน้าต่างเข้าสู่ระบบ Google ก่อนดำเนินการเสร็จสิ้น');
+        setAuthError(
+          'หน้าต่างเข้าสู่ระบบ Google ถูกปิดก่อนดำเนินการเสร็จสิ้น หากหน้าต่างปิดเองอัตโนมัติ กรุณาอนุญาต Pop-up หรือเปิดแอปในแท็บใหม่แล้วลองอีกครั้ง'
+        );
+      } else if (code === 'auth/cancelled-popup-request') {
+        setAuthError(
+          'มีการยกเลิกคำขอหน้าต่างเข้าสู่ระบบที่ซ้อนกัน กรุณากดปุ่มเข้าสู่ระบบใหม่อีกครั้ง'
+        );
       } else {
         setAuthError(
           err instanceof Error
@@ -945,6 +951,23 @@ export default function App() {
               )}
             </div>
           </div>
+
+          {authError && activeSection !== 'sheets' && (
+            <div className="mx-auto mt-2 flex max-w-[1320px] items-center justify-between gap-3 rounded-lg border border-rose-300 bg-white/95 px-3 py-2 text-xs text-rose-800">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                <span>{authError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuthError('')}
+                aria-label="ปิดข้อความแจ้งเตือน"
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-rose-500 hover:bg-rose-100 hover:text-rose-800"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
         <main className="mx-auto w-full max-w-[1320px] flex-1 p-5 lg:p-6">
