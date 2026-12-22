@@ -7,7 +7,7 @@ import {
   Tooltip,
 } from 'recharts';
 import { ArrowUpRight, Layers, PieChart as PieChartIcon } from 'lucide-react';
-import { EXPENSE_CATEGORIES, FISCAL_MONTHS } from '../data/pcuCatalog';
+import { EXPENSE_CATEGORIES, getFiscalMonths } from '../data/pcuCatalog';
 import { LedgerTransaction, PcuSettings } from '../types/accounting';
 import {
   formatMoney,
@@ -75,18 +75,22 @@ const PAYMENT_METHOD_THAI: Record<LedgerTransaction['paymentMethod'], string> = 
   cash: 'เงินสด',
 };
 
-function getQuarterForMonthKey(monthKey: string): {
+function getQuarterForMonthKey(
+  monthKey: string,
+  fiscalYearBE: number
+): {
   quarter: 1 | 2 | 3 | 4;
   label: string;
   monthKeys: string[];
 } {
+  const fiscalMonths = getFiscalMonths(fiscalYearBE);
   const idx = Math.max(
     0,
-    FISCAL_MONTHS.findIndex((m) => m.key === monthKey)
+    fiscalMonths.findIndex((m) => m.key === monthKey)
   );
   const qIdx = Math.floor(idx / 3);
   const quarter = (qIdx + 1) as 1 | 2 | 3 | 4;
-  const qMonths = FISCAL_MONTHS.slice(qIdx * 3, qIdx * 3 + 3);
+  const qMonths = fiscalMonths.slice(qIdx * 3, qIdx * 3 + 3);
   const ranges = [
     'ต.ค. – ธ.ค.',
     'ม.ค. – มี.ค.',
@@ -185,15 +189,20 @@ export const ExpenseBreakdownPieChart: React.FC<
     useState<GroupingGranularity>('detailed');
   const [pinnedKey, setPinnedKey] = useState<string | null>(null);
 
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
+
   const selectedMonthInfo = useMemo(
     () =>
-      FISCAL_MONTHS.find((m) => m.key === selectedMonthKey) || FISCAL_MONTHS[0],
-    [selectedMonthKey]
+      fiscalMonths.find((m) => m.key === selectedMonthKey) || fiscalMonths[0],
+    [fiscalMonths, selectedMonthKey]
   );
 
   const activeQuarterInfo = useMemo(
-    () => getQuarterForMonthKey(selectedMonthKey),
-    [selectedMonthKey]
+    () => getQuarterForMonthKey(selectedMonthKey, settings.fiscalYearBE),
+    [selectedMonthKey, settings.fiscalYearBE]
   );
 
   const scopedExpenses = useMemo(() => {

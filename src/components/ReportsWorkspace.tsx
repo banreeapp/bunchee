@@ -12,8 +12,12 @@ import {
   Printer,
   RotateCcw,
 } from 'lucide-react';
-import { EXPENSE_CATEGORIES, FISCAL_MONTHS } from '../data/pcuCatalog';
-import { LedgerTransaction, PcuSettings } from '../types/accounting';
+import { EXPENSE_CATEGORIES, getFiscalMonths } from '../data/pcuCatalog';
+import {
+  AdvanceLoanRecord,
+  LedgerTransaction,
+  PcuSettings,
+} from '../types/accounting';
 import {
   computeAccrualStatement,
   computeForm401,
@@ -40,6 +44,7 @@ import { AnnualReportBundleModal } from './AnnualReportBundleModal';
 interface ReportsWorkspaceProps {
   settings: PcuSettings;
   transactions: LedgerTransaction[];
+  advanceLoans?: AdvanceLoanRecord[];
   selectedMonthKey: string;
   onChangeMonth: (monthKey: string) => void;
   selectedDate407: string;
@@ -112,12 +117,17 @@ const COMMITMENT_ITEMS: Array<{
 export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
   settings,
   transactions,
+  advanceLoans,
   selectedMonthKey,
   onChangeMonth,
   selectedDate407,
   onChangeDate407,
   onGoToSheetsSync,
 }) => {
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
   const [activeTab, setActiveTab] = useState<ReportTab>('monthly');
   const [annualBundleOpen, setAnnualBundleOpen] = useState(false);
 
@@ -181,7 +191,7 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
     setRangeEnd(end);
     setDateRangeActive(true);
     if (getMonthKey(end) !== selectedMonthKey) {
-      const targetExists = FISCAL_MONTHS.some((m) => m.key === getMonthKey(end));
+      const targetExists = fiscalMonths.some((m) => m.key === getMonthKey(end));
       if (targetExists) onChangeMonth(getMonthKey(end));
     }
   };
@@ -207,9 +217,9 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
   };
 
   const handleApplyFiscalYearPreset = () => {
-    const first = getMonthDateBounds(FISCAL_MONTHS[0].key).start;
+    const first = getMonthDateBounds(fiscalMonths[0].key).start;
     const last = getMonthDateBounds(
-      FISCAL_MONTHS[FISCAL_MONTHS.length - 1].key
+      fiscalMonths[fiscalMonths.length - 1].key
     ).end;
     applyRangePreset(first, last);
   };
@@ -326,7 +336,7 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
   const [stateRevenueAmount, setStateRevenueAmount] = useState(0);
 
   const monthInfo =
-    FISCAL_MONTHS.find((m) => m.key === selectedMonthKey) || FISCAL_MONTHS[0];
+    fiscalMonths.find((m) => m.key === selectedMonthKey) || fiscalMonths[0];
   const dateRangeLabel = getMonthDateRangeLabel(selectedMonthKey);
 
   const monthly = useMemo(
@@ -595,7 +605,7 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
               onChange={(e) => onChangeMonth(e.target.value)}
               className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800"
             >
-              {FISCAL_MONTHS.map((m) => (
+              {fiscalMonths.map((m) => (
                 <option key={m.key} value={m.key}>
                   เดือน{m.label}
                 </option>
@@ -2353,6 +2363,7 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
         onClose={() => setAnnualBundleOpen(false)}
         settings={settings}
         transactions={transactions}
+        advanceLoans={advanceLoans}
       />
     </div>
   );

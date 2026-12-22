@@ -12,7 +12,7 @@ import {
 import { Check, Edit3, RotateCcw, Target, X } from 'lucide-react';
 import {
   DEFAULT_QUARTERLY_BUDGETS,
-  FISCAL_MONTHS,
+  getFiscalMonths,
 } from '../data/pcuCatalog';
 import {
   LedgerTransaction,
@@ -241,6 +241,11 @@ export const QuarterlyBudgetChart: React.FC<QuarterlyBudgetChartProps> = ({
     setDraftTargets(normalizedBudgets);
   }, [normalizedBudgets]);
 
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
+
   const chartData = useMemo<QuarterChartDatum[]>(() => {
     let cumIncActual = 0;
     let cumIncTarget = 0;
@@ -248,7 +253,7 @@ export const QuarterlyBudgetChart: React.FC<QuarterlyBudgetChartProps> = ({
     let cumExpTarget = 0;
 
     return QUARTER_DEFS.map((def) => {
-      const months = def.monthIndices.map((idx) => FISCAL_MONTHS[idx]);
+      const months = def.monthIndices.map((idx) => fiscalMonths[idx]);
       const monthKeys = months.map((m) => m.key);
       const qTxs = filteredTransactions.filter(
         (t) =>

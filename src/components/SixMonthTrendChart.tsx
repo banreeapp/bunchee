@@ -11,7 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import { ArrowDownRight, ArrowUpRight, TrendingUp } from 'lucide-react';
-import { FISCAL_MONTHS } from '../data/pcuCatalog';
+import { getFiscalMonths } from '../data/pcuCatalog';
 import { LedgerTransaction } from '../types/accounting';
 import {
   formatMoney,
@@ -24,6 +24,7 @@ import {
 interface SixMonthTrendChartProps {
   filteredTransactions: LedgerTransaction[];
   selectedMonthKey: string;
+  fiscalYearBE?: number;
   onSelectMonth: (monthKey: string) => void;
 }
 
@@ -135,6 +136,7 @@ const SixMonthTooltip: React.FC<{
 export const SixMonthTrendChart: React.FC<SixMonthTrendChartProps> = ({
   filteredTransactions,
   selectedMonthKey,
+  fiscalYearBE = 2570,
   onSelectMonth,
 }) => {
   const [anchorMode, setAnchorMode] = useState<AnchorMode>('latest_data');
@@ -142,8 +144,8 @@ export const SixMonthTrendChart: React.FC<SixMonthTrendChartProps> = ({
   const [showAvgLines, setShowAvgLines] = useState(false);
 
   const fiscalMonthSet = useMemo(
-    () => new Set(FISCAL_MONTHS.map((m) => m.key)),
-    []
+    () => new Set(getFiscalMonths(fiscalYearBE).map((m) => m.key)),
+    [fiscalYearBE]
   );
 
   const anchorMonthKey = useMemo(() => {

@@ -13,7 +13,7 @@ import {
   YAxis,
 } from 'recharts';
 import { BarChart3, ChevronDown, ChevronUp, TrendingUp } from 'lucide-react';
-import { FISCAL_MONTHS } from '../data/pcuCatalog';
+import { getFiscalMonths } from '../data/pcuCatalog';
 import { LedgerTransaction, PcuSettings } from '../types/accounting';
 import {
   filterTransactionsByProjectScope,
@@ -131,6 +131,11 @@ export const MonthlyTrendChart: React.FC<MonthlyTrendChartProps> = ({
     [settings]
   );
 
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
+
   const chartData = useMemo<ChartDatum[]>(() => {
     const scopedTxs = filterTransactionsByProjectScope(
       transactions.filter((t) => t.type !== 'transfer'),
@@ -138,7 +143,7 @@ export const MonthlyTrendChart: React.FC<MonthlyTrendChartProps> = ({
     );
 
     let running = openingBalance;
-    return FISCAL_MONTHS.map((m) => {
+    return fiscalMonths.map((m) => {
       const mTxs = scopedTxs.filter((t) => getMonthKey(t.date) === m.key);
       const income = mTxs
         .filter((t) => t.type === 'income')
@@ -159,7 +164,7 @@ export const MonthlyTrendChart: React.FC<MonthlyTrendChartProps> = ({
         runningBalance: running,
       };
     });
-  }, [transactions, projectScope, openingBalance]);
+  }, [fiscalMonths, transactions, projectScope, openingBalance]);
 
   const totals = useMemo(() => {
     const totalIncome = chartData.reduce((s, d) => s + d.income, 0);
@@ -179,7 +184,7 @@ export const MonthlyTrendChart: React.FC<MonthlyTrendChartProps> = ({
       ? 'ไม่รวมโครงการ'
       : 'รวมทุกรายการ';
 
-  const selectedMonthInfo = FISCAL_MONTHS.find(
+  const selectedMonthInfo = fiscalMonths.find(
     (m) => m.key === selectedMonthKey
   );
 

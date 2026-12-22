@@ -435,20 +435,50 @@ export function resolveAccrualExpenseCode(tx: LedgerTransaction): string {
   return 'ACC_EXP_11_08';
 }
 
-export const FISCAL_MONTHS = [
-  { key: '2026-10', label: 'ตุลาคม 2569', shortLabel: 'ต.ค. 69', monthName: 'ตุลาคม', beYear: 2569 },
-  { key: '2026-11', label: 'พฤศจิกายน 2569', shortLabel: 'พ.ย. 69', monthName: 'พฤศจิกายน', beYear: 2569 },
-  { key: '2026-12', label: 'ธันวาคม 2569', shortLabel: 'ธ.ค. 69', monthName: 'ธันวาคม', beYear: 2569 },
-  { key: '2027-01', label: 'มกราคม 2570', shortLabel: 'ม.ค. 70', monthName: 'มกราคม', beYear: 2570 },
-  { key: '2027-02', label: 'กุมภาพันธ์ 2570', shortLabel: 'ก.พ. 70', monthName: 'กุมภาพันธ์', beYear: 2570 },
-  { key: '2027-03', label: 'มีนาคม 2570', shortLabel: 'มี.ค. 70', monthName: 'มีนาคม', beYear: 2570 },
-  { key: '2027-04', label: 'เมษายน 2570', shortLabel: 'เม.ย. 70', monthName: 'เมษายน', beYear: 2570 },
-  { key: '2027-05', label: 'พฤษภาคม 2570', shortLabel: 'พ.ค. 70', monthName: 'พฤษภาคม', beYear: 2570 },
-  { key: '2027-06', label: 'มิถุนายน 2570', shortLabel: 'มิ.ย. 70', monthName: 'มิถุนายน', beYear: 2570 },
-  { key: '2027-07', label: 'กรกฎาคม 2570', shortLabel: 'ก.ค. 70', monthName: 'กรกฎาคม', beYear: 2570 },
-  { key: '2027-08', label: 'สิงหาคม 2570', shortLabel: 'ส.ค. 70', monthName: 'สิงหาคม', beYear: 2570 },
-  { key: '2027-09', label: 'กันยายน 2570', shortLabel: 'ก.ย. 70', monthName: 'กันยายน', beYear: 2570 },
-];
+export interface FiscalMonthDef {
+  key: string;
+  label: string;
+  shortLabel: string;
+  monthName: string;
+  beYear: number;
+}
+
+const FISCAL_MONTH_META = [
+  { calMonth: 10, yearOffset: -1, monthName: 'ตุลาคม', shortName: 'ต.ค.' },
+  { calMonth: 11, yearOffset: -1, monthName: 'พฤศจิกายน', shortName: 'พ.ย.' },
+  { calMonth: 12, yearOffset: -1, monthName: 'ธันวาคม', shortName: 'ธ.ค.' },
+  { calMonth: 1, yearOffset: 0, monthName: 'มกราคม', shortName: 'ม.ค.' },
+  { calMonth: 2, yearOffset: 0, monthName: 'กุมภาพันธ์', shortName: 'ก.พ.' },
+  { calMonth: 3, yearOffset: 0, monthName: 'มีนาคม', shortName: 'มี.ค.' },
+  { calMonth: 4, yearOffset: 0, monthName: 'เมษายน', shortName: 'เม.ย.' },
+  { calMonth: 5, yearOffset: 0, monthName: 'พฤษภาคม', shortName: 'พ.ค.' },
+  { calMonth: 6, yearOffset: 0, monthName: 'มิถุนายน', shortName: 'มิ.ย.' },
+  { calMonth: 7, yearOffset: 0, monthName: 'กรกฎาคม', shortName: 'ก.ค.' },
+  { calMonth: 8, yearOffset: 0, monthName: 'สิงหาคม', shortName: 'ส.ค.' },
+  { calMonth: 9, yearOffset: 0, monthName: 'กันยายน', shortName: 'ก.ย.' },
+] as const;
+
+export function getFiscalMonths(fiscalYearBE: number = 2570): FiscalMonthDef[] {
+  const safeBe =
+    Number.isFinite(fiscalYearBE) && fiscalYearBE > 2500
+      ? Math.round(fiscalYearBE)
+      : 2570;
+  return FISCAL_MONTH_META.map((def) => {
+    const beYear = safeBe + def.yearOffset;
+    const adYear = beYear - 543;
+    const key = `${adYear}-${String(def.calMonth).padStart(2, '0')}`;
+    const shortBe = String(beYear).slice(-2);
+    return {
+      key,
+      label: `${def.monthName} ${beYear}`,
+      shortLabel: `${def.shortName} ${shortBe}`,
+      monthName: def.monthName,
+      beYear,
+    };
+  });
+}
+
+export const FISCAL_MONTHS: FiscalMonthDef[] = getFiscalMonths(2570);
 
 export const DEFAULT_PROJECTS: ProjectItem[] = [
   {

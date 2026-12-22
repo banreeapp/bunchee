@@ -7,7 +7,7 @@ import {
   CheckSquare,
   Square,
 } from 'lucide-react';
-import { FISCAL_MONTHS } from '../data/pcuCatalog';
+import { FiscalMonthDef, getFiscalMonths } from '../data/pcuCatalog';
 import { LedgerTransaction, PcuSettings } from '../types/accounting';
 import {
   formatMoney,
@@ -126,8 +126,11 @@ function diffDaysFromToday(targetIso: string): number {
   return Math.round((targetMidnight - todayMidnight) / (1000 * 60 * 60 * 24));
 }
 
-function formatMonthKeyThai(monthKey: string): string {
-  const found = FISCAL_MONTHS.find((m) => m.key === monthKey);
+function formatMonthKeyThai(
+  monthKey: string,
+  fiscalMonths: FiscalMonthDef[]
+): string {
+  const found = fiscalMonths.find((m) => m.key === monthKey);
   if (found) return found.label;
   const [y, m] = monthKey.split('-').map(Number);
   if (!y || !m) return monthKey;
@@ -175,6 +178,11 @@ export const TaxCalendarWidget: React.FC<TaxCalendarWidgetProps> = ({
       // Ignore storage errors
     }
   }, [filedMap]);
+
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
 
   const currentCycleMonthKey = useMemo(() => getDefaultCurrentTaxMonthKey(), []);
   const activeTaxMonthKey =
@@ -302,7 +310,7 @@ export const TaxCalendarWidget: React.FC<TaxCalendarWidgetProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              รอบเดือนที่ดู ({formatMonthKeyThai(selectedMonthKey)})
+              รอบเดือนที่ดู ({formatMonthKeyThai(selectedMonthKey, fiscalMonths)})
             </button>
             <button
               type="button"
@@ -313,7 +321,7 @@ export const TaxCalendarWidget: React.FC<TaxCalendarWidgetProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              รอบยื่นปัจจุบัน ({formatMonthKeyThai(currentCycleMonthKey)})
+              รอบยื่นปัจจุบัน ({formatMonthKeyThai(currentCycleMonthKey, fiscalMonths)})
             </button>
           </div>
 
@@ -349,7 +357,7 @@ export const TaxCalendarWidget: React.FC<TaxCalendarWidgetProps> = ({
       <div className="mt-4 grid grid-cols-1 gap-3 border-y border-slate-100 py-3.5 md:grid-cols-3">
         <div className="px-1">
           <p className="text-[11px] font-medium text-slate-500">
-            กำหนดยื่นแบบประจำเดือนภาษี {formatMonthKeyThai(activeTaxMonthKey)}
+            กำหนดยื่นแบบประจำเดือนภาษี {formatMonthKeyThai(activeTaxMonthKey, fiscalMonths)}
           </p>
           <p className="mt-0.5 text-sm font-bold text-slate-900">
             ภายในวันที่ {formatThaiDateFull(monthlyDueIso)}
@@ -382,7 +390,7 @@ export const TaxCalendarWidget: React.FC<TaxCalendarWidgetProps> = ({
 
         <div className="border-t border-slate-100 pt-2.5 md:border-t-0 md:border-l md:pt-0 md:pl-4">
           <p className="text-[11px] font-medium text-slate-500">
-            ภาษีหัก ณ ที่จ่ายในทะเบียนคุม ({formatMonthKeyThai(activeTaxMonthKey)})
+            ภาษีหัก ณ ที่จ่ายในทะเบียนคุม ({formatMonthKeyThai(activeTaxMonthKey, fiscalMonths)})
           </p>
           <div className="mt-0.5 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs">
             <span className="text-slate-600">
@@ -424,7 +432,7 @@ export const TaxCalendarWidget: React.FC<TaxCalendarWidgetProps> = ({
           </div>
           <div className="no-print mt-1.5 flex items-center gap-3">
             {taxCycleMode === 'current' &&
-              FISCAL_MONTHS.some((m) => m.key === currentCycleMonthKey) && (
+              fiscalMonths.some((m) => m.key === currentCycleMonthKey) && (
                 <button
                   type="button"
                   onClick={() => onSelectMonth(currentCycleMonthKey)}

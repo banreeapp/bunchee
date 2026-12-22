@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Banknote, Landmark, Printer, Wallet } from 'lucide-react';
-import { FISCAL_MONTHS } from '../data/pcuCatalog';
+import { getFiscalMonths } from '../data/pcuCatalog';
 import { LedgerTransaction, PcuSettings } from '../types/accounting';
 import {
   formatMoney,
@@ -42,8 +42,13 @@ export const CashBankDailyJournal: React.FC<CashBankDailyJournalProps> = ({
 }) => {
   const [bookMode, setBookMode] = useState<BookViewMode>('split');
 
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
+
   const monthLabel =
-    FISCAL_MONTHS.find((m) => m.key === selectedMonthKey)?.label ||
+    fiscalMonths.find((m) => m.key === selectedMonthKey)?.label ||
     selectedMonthKey;
 
   const bankOrderMap = useMemo(() => {

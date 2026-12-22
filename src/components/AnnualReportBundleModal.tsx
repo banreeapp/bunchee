@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import {
   BUDGET_SOURCES,
-  FISCAL_MONTHS,
+  getFiscalMonths,
   inferBudgetSourceCode,
 } from '../data/pcuCatalog';
 import {
@@ -105,6 +105,7 @@ interface AnnualReportBundleModalProps {
   onClose: () => void;
   settings: PcuSettings;
   transactions: LedgerTransaction[];
+  advanceLoans?: AdvanceLoanRecord[];
 }
 
 function loadAdvanceLoans(): AdvanceLoanRecord[] {
@@ -125,6 +126,7 @@ export const AnnualReportBundleModal: React.FC<AnnualReportBundleModalProps> = (
   onClose,
   settings,
   transactions,
+  advanceLoans: propAdvanceLoans,
 }) => {
   const [orientation, setOrientation] = useState<PaperOrientation>('portrait');
   const [hideZeroRows, setHideZeroRows] = useState(true);
@@ -153,10 +155,14 @@ export const AnnualReportBundleModal: React.FC<AnnualReportBundleModalProps> = (
     {}
   );
 
-  const finalMonthKey = FISCAL_MONTHS[FISCAL_MONTHS.length - 1].key;
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
+  const finalMonthKey = fiscalMonths[fiscalMonths.length - 1].key;
   const fiscalYearMonths = useMemo(
-    () => new Set(FISCAL_MONTHS.map((m) => m.key)),
-    []
+    () => new Set(fiscalMonths.map((m) => m.key)),
+    [fiscalMonths]
   );
 
   const fiscalTxs = useMemo(
@@ -175,7 +181,7 @@ export const AnnualReportBundleModal: React.FC<AnnualReportBundleModalProps> = (
 
   const monthly12Rows = useMemo(() => {
     let running = openingFiscalTotal;
-    return FISCAL_MONTHS.map((m) => {
+    return fiscalMonths.map((m) => {
       const mTxs = fiscalTxs.filter((t) => getMonthKey(t.date) === m.key);
       const income = mTxs
         .filter((t) => t.type === 'income')
@@ -197,7 +203,7 @@ export const AnnualReportBundleModal: React.FC<AnnualReportBundleModalProps> = (
         runningBalance: running,
       };
     });
-  }, [fiscalTxs, openingFiscalTotal]);
+  }, [fiscalMonths, fiscalTxs, openingFiscalTotal]);
 
   const annualTotals = useMemo(() => {
     const income = monthly12Rows.reduce((s, r) => s + r.income, 0);
@@ -259,8 +265,8 @@ export const AnnualReportBundleModal: React.FC<AnnualReportBundleModalProps> = (
   }, [fiscalTxs, hideZeroRows]);
 
   const advanceLoans = useMemo(
-    () => (open ? loadAdvanceLoans() : []),
-    [open]
+    () => (open ? (propAdvanceLoans ?? loadAdvanceLoans()) : []),
+    [open, propAdvanceLoans]
   );
 
   const loanSummary = useMemo(() => {

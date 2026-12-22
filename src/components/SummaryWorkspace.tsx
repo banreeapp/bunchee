@@ -1,7 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { BookMarked, FileSpreadsheet, Printer } from 'lucide-react';
-import { FISCAL_MONTHS } from '../data/pcuCatalog';
-import { LedgerTransaction, PcuSettings } from '../types/accounting';
+import { getFiscalMonths } from '../data/pcuCatalog';
+import {
+  AdvanceLoanRecord,
+  LedgerTransaction,
+  PcuSettings,
+} from '../types/accounting';
 import { MonthlyTrendChart } from './MonthlyTrendChart';
 import { ExpenseCategoryBudgetChart } from './ExpenseCategoryBudgetChart';
 import { SummaryPrintModal } from './SummaryPrintModal';
@@ -31,6 +35,7 @@ import {
 interface SummaryWorkspaceProps {
   settings: PcuSettings;
   transactions: LedgerTransaction[];
+  advanceLoans?: AdvanceLoanRecord[];
   selectedMonthKey: string;
   onChangeMonth: (monthKey: string) => void;
   onGoToSheetsSync: () => void;
@@ -53,6 +58,7 @@ type ExpenseMode =
 export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
   settings,
   transactions,
+  advanceLoans,
   selectedMonthKey,
   onChangeMonth,
   onGoToSheetsSync,
@@ -67,8 +73,13 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [annualBundleOpen, setAnnualBundleOpen] = useState(false);
 
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
+
   const monthInfo =
-    FISCAL_MONTHS.find((m) => m.key === selectedMonthKey) || FISCAL_MONTHS[0];
+    fiscalMonths.find((m) => m.key === selectedMonthKey) || fiscalMonths[0];
 
   // Income Computations
   const incomeDailyCat = useMemo(
@@ -85,13 +96,13 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
   );
 
   const incomeMonthlyBucket = useMemo(
-    () => computeIncomeMonthlyByBucket(transactions, FISCAL_MONTHS),
-    [transactions]
+    () => computeIncomeMonthlyByBucket(transactions, fiscalMonths),
+    [transactions, fiscalMonths]
   );
 
   const incomeCatMatrix = useMemo(
-    () => computeIncomeCategoryByMonthMatrix(transactions, FISCAL_MONTHS),
-    [transactions]
+    () => computeIncomeCategoryByMonthMatrix(transactions, fiscalMonths),
+    [transactions, fiscalMonths]
   );
 
   const projectBalances = useMemo(
@@ -114,18 +125,18 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
 
   const expenseMonthlyBucket = useMemo(
     () =>
-      computeExpenseMonthlyByBucket(transactions, FISCAL_MONTHS, projectScope),
-    [transactions, projectScope]
+      computeExpenseMonthlyByBucket(transactions, fiscalMonths, projectScope),
+    [transactions, fiscalMonths, projectScope]
   );
 
   const expenseCatMatrix = useMemo(
     () =>
       computeExpenseCategoryByMonthMatrix(
         transactions,
-        FISCAL_MONTHS,
+        fiscalMonths,
         projectScope
       ),
-    [transactions, projectScope]
+    [transactions, fiscalMonths, projectScope]
   );
 
   const expenseDetailTypes = useMemo(
@@ -214,7 +225,7 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
             onChange={(e) => onChangeMonth(e.target.value)}
             className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800"
           >
-            {FISCAL_MONTHS.map((m) => (
+            {fiscalMonths.map((m) => (
               <option key={m.key} value={m.key}>
                 เดือน{m.label}
               </option>
@@ -569,7 +580,7 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
                       <th className="min-w-[210px] border border-slate-300 px-3 py-2 text-left font-semibold">
                         หมวดรายรับ (13 หมวด)
                       </th>
-                      {FISCAL_MONTHS.map((m) => (
+                      {fiscalMonths.map((m) => (
                         <th
                           key={m.key}
                           className="whitespace-nowrap border border-slate-300 px-2 py-2 text-right font-semibold"
@@ -588,7 +599,7 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
                         <td className="border border-slate-200 px-3 py-1.5 font-medium text-slate-900">
                           {r.name}
                         </td>
-                        {FISCAL_MONTHS.map((m) => (
+                        {fiscalMonths.map((m) => (
                           <td
                             key={m.key}
                             className="font-mono-num border border-slate-200 px-2 py-1.5 text-right tabular-nums"
@@ -607,7 +618,7 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
                       <td className="border border-slate-300 px-3 py-2">
                         รวมรายรับทั้งสิ้น
                       </td>
-                      {FISCAL_MONTHS.map((m) => (
+                      {fiscalMonths.map((m) => (
                         <td
                           key={m.key}
                           className="font-mono-num border border-slate-300 px-2 py-2 text-right tabular-nums"
@@ -1007,7 +1018,7 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
                       <th className="min-w-[210px] border border-slate-300 px-3 py-2 text-left font-semibold">
                         หมวดรายจ่าย (14 หมวด)
                       </th>
-                      {FISCAL_MONTHS.map((m) => (
+                      {fiscalMonths.map((m) => (
                         <th
                           key={m.key}
                           className="whitespace-nowrap border border-slate-300 px-2 py-2 text-right font-semibold"
@@ -1026,7 +1037,7 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
                         <td className="border border-slate-200 px-3 py-1.5 font-medium text-slate-900">
                           {r.name}
                         </td>
-                        {FISCAL_MONTHS.map((m) => (
+                        {fiscalMonths.map((m) => (
                           <td
                             key={m.key}
                             className="font-mono-num border border-slate-200 px-2 py-1.5 text-right tabular-nums"
@@ -1045,7 +1056,7 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
                       <td className="border border-slate-300 px-3 py-2">
                         รวมรายจ่ายทั้งสิ้น
                       </td>
-                      {FISCAL_MONTHS.map((m) => (
+                      {fiscalMonths.map((m) => (
                         <td
                           key={m.key}
                           className="font-mono-num border border-slate-300 px-2 py-2 text-right tabular-nums"
@@ -1304,6 +1315,7 @@ export const SummaryWorkspace: React.FC<SummaryWorkspaceProps> = ({
         onClose={() => setAnnualBundleOpen(false)}
         settings={settings}
         transactions={transactions}
+        advanceLoans={advanceLoans}
       />
     </div>
   );

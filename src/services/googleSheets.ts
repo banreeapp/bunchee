@@ -1,6 +1,12 @@
 import {
+  AdvanceLoanPurposeType,
+  AdvanceLoanRecord,
+  AdvanceLoanSettlement,
+  BudgetSourceCode,
   LedgerTransaction,
+  PaymentMethod,
   PcuSettings,
+  PreviousFiscalMonthEntry,
   ProjectControlType,
   ProjectItem,
   SpreadsheetSummary,
@@ -23,12 +29,13 @@ import {
   getThaiYearBE,
   sortTransactionsChronological,
 } from '../utils/accountingMath';
-import { FISCAL_MONTHS } from '../data/pcuCatalog';
+import { getFiscalMonths } from '../data/pcuCatalog';
 
 export const PCU_SHEET_TABS = {
   SETTINGS: 'ตั้งค่าเริ่มต้น',
   PROJECTS: 'โครงการ_402_404',
   LEDGER: 'บันทึกรายวัน',
+  ADVANCE_LOANS: 'เงินยืมทดรองราชการ',
   FORM_401: 'แบบ401_บัญชีเงินสด',
   FORM_404: 'แบบ404_คุมเงินนอกงบ',
   FORM_407: 'แบบ407_คงเหลือประจำวัน',
@@ -119,7 +126,7 @@ export async function createPcuSpreadsheet(
         title: tabTitle,
         index,
         gridProperties: {
-          frozenRowCount: index <= 2 ? 1 : 3,
+          frozenRowCount: index <= 3 ? 1 : 3,
         },
       },
     })),
@@ -203,13 +210,15 @@ export async function syncAllToGoogleSheets(
   settings: PcuSettings,
   transactions: LedgerTransaction[],
   selectedMonthKey: string,
-  selectedDate407: string
+  selectedDate407: string,
+  advanceLoans: AdvanceLoanRecord[] = []
 ): Promise<{ updatedTabs: string[]; totalRows: number }> {
   const meta = await ensureRequiredTabs(accessToken, spreadsheetId);
   const sortedTxs = sortTransactionsChronological(transactions);
+  const fiscalMonths = getFiscalMonths(settings.fiscalYearBE);
 
   const monthInfo =
-    FISCAL_MONTHS.find((m) => m.key === selectedMonthKey) || FISCAL_MONTHS[0];
+    fiscalMonths.find((m) => m.key === selectedMonthKey) || fiscalMonths[0];
   const dateRangeLabel = getMonthDateRangeLabel(selectedMonthKey);
 
   // 1. ตั้งค่าเริ่มต้น
@@ -232,8 +241,24 @@ export async function syncAllToGoogleSheets(
     ['ผู้สั่งจ่ายเช็ค 1', settings.officers.chequeSigner1, ''],
     ['ผู้สั่งจ่ายเช็ค 2', settings.officers.chequeSigner2, ''],
     ['ผู้สั่งจ่ายเช็ค 3', settings.officers.chequeSigner3, ''],
+    ['เกณฑ์เตือนเงินคงเหลือรวม (บาท)', settings.safetyBalanceThreshold ?? 50000, 'แจ้งเตือนบน Dashboard'],
+    [
+      'ยอดปีงบประมาณก่อนหน้า (JSON)',
+      JSON.stringify(settings.previousFiscalMonthlyTotals || []),
+      'ใช้เปรียบเทียบ YoY บน Dashboard',
+    ],
     ['---', '---', '---'],
-    ['ลำดับบัญชี', 'ชื่อบัญชีธนาคาร', 'ประเภทเงิน / เลขที่บัญชี', 'เงินฝากยกมา', 'เงินสดยกมา', 'สัญญายืมเงิน', 'สำรองจ่าย', 'เช็ครอนำฝาก'],
+    [
+      'ลำดับบัญชี',
+      'ชื่อบัญชีธนาคาร',
+      'ประเภทเงิน / เลขที่บัญชี',
+      'เงินฝากยกมา',
+      'เงินสดยกมา',
+      'สัญญายืมเงิน',
+      'สำรองจ่าย',
+      'เช็ครอนำฝาก',
+      'เกณฑ์เตือนขั้นต่ำ',
+    ],
     ...settings.bankAccounts.map((b) => [
       b.order,
       b.name,
@@ -243,6 +268,7 @@ export async function syncAllToGoogleSheets(
       b.openingLoan,
       b.openingAdvance,
       b.openingCheque,
+      b.safetyThreshold ?? '',
     ]),
   ];
 
@@ -295,6 +321,7 @@ export async function syncAllToGoogleSheets(
       'รหัสเกณฑ์คงค้าง',
       'ครุภัณฑ์ต่ำกว่า10000',
       'เวลาบันทึก',
+      'แหล่งงบประมาณ',
     ],
     ...sortedTxs.map((tx) => [
       tx.id,
@@ -316,7 +343,65 @@ export async function syncAllToGoogleSheets(
       tx.accrualCode || '',
       tx.isLowValueEquipment ? 'ใช่' : '',
       tx.createdAt,
+      tx.budgetSource || '',
     ]),
+  ];
+
+  // 3.5 เงินยืมทดรองราชการ
+  const advanceLoanRows: (string | number)[][] = [
+    [
+      'รหัสสัญญา',
+      'เลขที่สัญญายืม',
+      'วันที่ยืม',
+      'กำหนดส่งใช้',
+      'ผู้ยืมเงิน',
+      'ประเภทการยืม',
+      'วัตถุประสงค์',
+      'จำนวนเงินยืม (บาท)',
+      'รหัสบัญชีธนาคาร',
+      'ช่องทางจ่าย',
+      'โครงการ / 402 / 404',
+      'แหล่งงบประมาณ',
+      'ยอดส่งใช้แล้ว (บาท)',
+      'คงเหลือค้างส่งใช้ (บาท)',
+      'สถานะ',
+      'หมายเหตุ',
+      'รายการส่งใช้ (JSON)',
+      'เวลาบันทึก',
+    ],
+    ...advanceLoans.map((loan) => {
+      const settled = (loan.settlements || []).reduce(
+        (s, st) => s + (st.receiptAmount || 0) + (st.cashReturned || 0),
+        0
+      );
+      const remaining = Math.max(0, loan.amount - settled);
+      const statusLabel =
+        remaining <= 0.005
+          ? 'เคลียร์ครบแล้ว'
+          : settled > 0
+            ? 'ส่งใช้บางส่วน'
+            : 'ค้างส่งใช้';
+      return [
+        loan.id,
+        loan.contractNo,
+        loan.borrowDate,
+        loan.dueDate,
+        loan.borrowerName,
+        loan.purposeType,
+        loan.purpose,
+        loan.amount,
+        loan.bankAccountId,
+        loan.paymentMethod,
+        loan.projectCode || '',
+        loan.budgetSource || '',
+        settled,
+        remaining,
+        statusLabel,
+        loan.notes || '',
+        JSON.stringify(loan.settlements || []),
+        loan.createdAt,
+      ];
+    }),
   ];
 
   // 4. แบบ401_บัญชีเงินสด
@@ -496,7 +581,7 @@ export async function syncAllToGoogleSheets(
     selectedMonthKey
   );
   const remMonthInfo =
-    FISCAL_MONTHS.find((m) => m.key === selectedMonthKey) || FISCAL_MONTHS[0];
+    fiscalMonths.find((m) => m.key === selectedMonthKey) || fiscalMonths[0];
   const remainingBalanceRows: (string | number)[][] = [
     [`${settings.unitName} - รายงานการเงินประเภทเงินคงเหลือ ประจำเดือน ${remMonthInfo.monthName} พ.ศ. ${remMonthInfo.beYear}`],
     [`ณ วันที่ ${formatThaiDateFull(remReport.endOfMonthDate)}`],
@@ -528,19 +613,19 @@ export async function syncAllToGoogleSheets(
   ];
 
   // 11. สรุปรายรับ_รายเดือน
-  const incMatrix = computeIncomeCategoryByMonthMatrix(transactions, FISCAL_MONTHS);
+  const incMatrix = computeIncomeCategoryByMonthMatrix(transactions, fiscalMonths);
   const summaryIncomeRows: (string | number)[][] = [
     [`สรุปรายรับ แยกประเภท / เดือน ปีงบประมาณ ${settings.fiscalYearBE} - ${settings.unitName}`],
     [''],
-    ['หมวดรายรับ', ...FISCAL_MONTHS.map((m) => m.shortLabel), 'รวมทั้งปี'],
+    ['หมวดรายรับ', ...fiscalMonths.map((m) => m.shortLabel), 'รวมทั้งปี'],
     ...incMatrix.rows.map((r) => [
       r.name,
-      ...FISCAL_MONTHS.map((m) => r.byMonth[m.key] || 0),
+      ...fiscalMonths.map((m) => r.byMonth[m.key] || 0),
       r.total,
     ]),
     [
       'รวมรายรับทั้งสิ้น',
-      ...FISCAL_MONTHS.map((m) => incMatrix.monthTotals[m.key] || 0),
+      ...fiscalMonths.map((m) => incMatrix.monthTotals[m.key] || 0),
       incMatrix.grandTotal,
     ],
   ];
@@ -548,21 +633,21 @@ export async function syncAllToGoogleSheets(
   // 12. สรุปรายจ่าย_รายเดือน
   const expMatrix = computeExpenseCategoryByMonthMatrix(
     transactions,
-    FISCAL_MONTHS,
+    fiscalMonths,
     'all'
   );
   const summaryExpenseRows: (string | number)[][] = [
     [`สรุปรายจ่าย หมวด แยกรายเดือน ปีงบประมาณ ${settings.fiscalYearBE} - ${settings.unitName}`],
     [''],
-    ['หมวดรายจ่าย', ...FISCAL_MONTHS.map((m) => m.shortLabel), 'รวมทั้งปี'],
+    ['หมวดรายจ่าย', ...fiscalMonths.map((m) => m.shortLabel), 'รวมทั้งปี'],
     ...expMatrix.rows.map((r) => [
       r.name,
-      ...FISCAL_MONTHS.map((m) => r.byMonth[m.key] || 0),
+      ...fiscalMonths.map((m) => r.byMonth[m.key] || 0),
       r.total,
     ]),
     [
       'รวมรายจ่ายทั้งสิ้น',
-      ...FISCAL_MONTHS.map((m) => expMatrix.monthTotals[m.key] || 0),
+      ...fiscalMonths.map((m) => expMatrix.monthTotals[m.key] || 0),
       expMatrix.grandTotal,
     ],
   ];
@@ -571,6 +656,7 @@ export async function syncAllToGoogleSheets(
     { title: PCU_SHEET_TABS.SETTINGS, values: settingsRows },
     { title: PCU_SHEET_TABS.PROJECTS, values: projectRows },
     { title: PCU_SHEET_TABS.LEDGER, values: ledgerRows },
+    { title: PCU_SHEET_TABS.ADVANCE_LOANS, values: advanceLoanRows },
     { title: PCU_SHEET_TABS.FORM_401, values: form401Rows },
     { title: PCU_SHEET_TABS.FORM_404, values: form404Rows },
     { title: PCU_SHEET_TABS.FORM_407, values: form407Rows },
@@ -630,7 +716,8 @@ export async function syncAllToGoogleSheets(
     const headerRowIndex =
       tab.title === PCU_SHEET_TABS.SETTINGS ||
       tab.title === PCU_SHEET_TABS.PROJECTS ||
-      tab.title === PCU_SHEET_TABS.LEDGER
+      tab.title === PCU_SHEET_TABS.LEDGER ||
+      tab.title === PCU_SHEET_TABS.ADVANCE_LOANS
         ? 0
         : 2;
     formatRequests.push({
@@ -684,6 +771,7 @@ export async function importFromGoogleSheets(
   title: string;
   transactions: LedgerTransaction[];
   settings: PcuSettings;
+  advanceLoans?: AdvanceLoanRecord[];
 }> {
   const meta = await getSpreadsheetMetadata(accessToken, spreadsheetId);
   const availableTabs = new Set(meta.sheets.map((s) => s.properties.title));
@@ -695,7 +783,7 @@ export async function importFromGoogleSheets(
   }
 
   const ledgerRange = encodeURIComponent(
-    escapeSheetRange(PCU_SHEET_TABS.LEDGER, 'A1:S2000')
+    escapeSheetRange(PCU_SHEET_TABS.LEDGER, 'A1:T2000')
   );
   const ledgerRes = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
@@ -752,6 +840,7 @@ export async function importFromGoogleSheets(
       accrualCode: r[16] || undefined,
       isLowValueEquipment: r[17] === 'ใช่',
       createdAt: r[18] || r[17] || new Date().toISOString(),
+      budgetSource: r[19] ? (r[19] as BudgetSourceCode) : undefined,
     });
   }
 
@@ -763,7 +852,7 @@ export async function importFromGoogleSheets(
 
   if (availableTabs.has(PCU_SHEET_TABS.SETTINGS)) {
     const setRange = encodeURIComponent(
-      escapeSheetRange(PCU_SHEET_TABS.SETTINGS, 'A1:H100')
+      escapeSheetRange(PCU_SHEET_TABS.SETTINGS, 'A1:I100')
     );
     const setRes = await fetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
@@ -788,6 +877,9 @@ export async function importFromGoogleSheets(
         const br = sRows[idx];
         if (!br || !br[1]) continue;
         const [fundTypeRaw, accNoRaw] = (br[2] || '').split('|').map((s) => s.trim());
+        const thresholdRaw = br[8] !== undefined && String(br[8]).trim() !== ''
+          ? Number(String(br[8]).replace(/,/g, ''))
+          : undefined;
         parsedBanks.push({
           id: `bank-${br[0] || idx}`,
           order: Number(br[0]) || parsedBanks.length + 1,
@@ -801,7 +893,40 @@ export async function importFromGoogleSheets(
           openingLoan: Number(String(br[5] || '0').replace(/,/g, '')) || 0,
           openingAdvance: Number(String(br[6] || '0').replace(/,/g, '')) || 0,
           openingCheque: Number(String(br[7] || '0').replace(/,/g, '')) || 0,
+          safetyThreshold:
+            thresholdRaw !== undefined && !Number.isNaN(thresholdRaw)
+              ? Math.max(0, thresholdRaw)
+              : undefined,
         });
+      }
+    }
+
+    const rawSafetyGlobal = kv.get('เกณฑ์เตือนเงินคงเหลือรวม (บาท)')?.val;
+    const parsedSafetyGlobal =
+      rawSafetyGlobal !== undefined && rawSafetyGlobal.trim() !== ''
+        ? Math.max(0, Number(rawSafetyGlobal.replace(/,/g, '')) || 0)
+        : updatedSettings.safetyBalanceThreshold;
+
+    let parsedPrevFiscalTotals: PreviousFiscalMonthEntry[] | undefined =
+      updatedSettings.previousFiscalMonthlyTotals;
+    const rawPrevFiscalJson = kv.get('ยอดปีงบประมาณก่อนหน้า (JSON)')?.val;
+    if (rawPrevFiscalJson) {
+      try {
+        const arr = JSON.parse(rawPrevFiscalJson);
+        if (Array.isArray(arr)) {
+          parsedPrevFiscalTotals = arr
+            .filter(
+              (e): e is PreviousFiscalMonthEntry =>
+                Boolean(e) && typeof e === 'object' && typeof e.fiscalMonthIndex === 'number'
+            )
+            .map((e) => ({
+              fiscalMonthIndex: Math.max(0, Math.min(11, Math.round(Number(e.fiscalMonthIndex)))),
+              income: Math.max(0, Number(e.income) || 0),
+              expense: Math.max(0, Number(e.expense) || 0),
+            }));
+        }
+      } catch {
+        // Ignore malformed JSON
       }
     }
 
@@ -860,6 +985,8 @@ export async function importFromGoogleSheets(
       },
       bankAccounts:
         parsedBanks.length > 0 ? parsedBanks : updatedSettings.bankAccounts,
+      safetyBalanceThreshold: parsedSafetyGlobal,
+      previousFiscalMonthlyTotals: parsedPrevFiscalTotals,
     };
   }
 
@@ -895,9 +1022,75 @@ export async function importFromGoogleSheets(
     }
   }
 
+  let importedLoans: AdvanceLoanRecord[] | undefined;
+  if (availableTabs.has(PCU_SHEET_TABS.ADVANCE_LOANS)) {
+    const loanRange = encodeURIComponent(
+      escapeSheetRange(PCU_SHEET_TABS.ADVANCE_LOANS, 'A1:R500')
+    );
+    const loanRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}/values/${loanRange}`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      }
+    );
+    const loanData = await parseGoogleResponse<{ values?: string[][] }>(loanRes);
+    const lRows = loanData.values || [];
+    const parsedLoans: AdvanceLoanRecord[] = [];
+    for (let i = 1; i < lRows.length; i++) {
+      const lr = lRows[i];
+      if (!lr || !lr[1] || !lr[4]) continue;
+      const amount = Number(String(lr[7] || '0').replace(/,/g, '')) || 0;
+      const rawPurposeType = lr[5] || 'other';
+      const purposeType: AdvanceLoanPurposeType =
+        rawPurposeType === 'travel' ||
+        rawPurposeType === 'training' ||
+        rawPurposeType === 'project' ||
+        rawPurposeType === 'other'
+          ? rawPurposeType
+          : 'other';
+      const rawPay = lr[9] || 'cash';
+      const paymentMethod: PaymentMethod =
+        rawPay === 'bank' || rawPay === 'cheque' || rawPay === 'cash'
+          ? rawPay
+          : 'cash';
+      let settlements: AdvanceLoanSettlement[] = [];
+      if (lr[16]) {
+        try {
+          const parsedSt = JSON.parse(lr[16]);
+          if (Array.isArray(parsedSt)) {
+            settlements = parsedSt;
+          }
+        } catch {
+          // Ignore malformed settlement JSON
+        }
+      }
+      parsedLoans.push({
+        id: lr[0] || `loan-sheet-${i}`,
+        contractNo: lr[1],
+        borrowDate: lr[2] || '',
+        dueDate: lr[3] || '',
+        borrowerName: lr[4],
+        purposeType,
+        purpose: lr[6] || '',
+        amount,
+        bankAccountId: lr[8] || updatedSettings.bankAccounts[0]?.id || 'bank-1',
+        paymentMethod,
+        projectCode: lr[10] || undefined,
+        budgetSource: lr[11] ? (lr[11] as BudgetSourceCode) : undefined,
+        notes: lr[15] || undefined,
+        settlements,
+        createdAt: lr[17] || new Date().toISOString(),
+      });
+    }
+    importedLoans = parsedLoans;
+  }
+
   return {
     title: meta.properties.title,
     transactions,
     settings: updatedSettings,
+    advanceLoans: importedLoans,
   };
 }

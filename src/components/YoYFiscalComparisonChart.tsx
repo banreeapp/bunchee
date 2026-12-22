@@ -21,7 +21,7 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import { FISCAL_MONTHS } from '../data/pcuCatalog';
+import { getFiscalMonths } from '../data/pcuCatalog';
 import {
   LedgerTransaction,
   PcuSettings,
@@ -266,6 +266,11 @@ export const YoYFiscalComparisonChart: React.FC<
     );
   }, [settings.previousFiscalMonthlyTotals]);
 
+  const currFiscalMonths = useMemo(
+    () => getFiscalMonths(currFiscalBE),
+    [currFiscalBE]
+  );
+
   const series = useMemo<YoYMonthDatum[]>(() => {
     let runCurrInc = 0;
     let runPrevInc = 0;
@@ -274,7 +279,7 @@ export const YoYFiscalComparisonChart: React.FC<
 
     return THAI_MONTH_NAMES_BY_FISCAL_IDX.map((def, idx) => {
       const currMeta =
-        FISCAL_MONTHS[idx] || buildFiscalMonthKey(currFiscalBE, idx);
+        currFiscalMonths[idx] || buildFiscalMonthKey(currFiscalBE, idx);
       const prevMeta = buildFiscalMonthKey(prevFiscalBE, idx);
 
       const currMonthKey = currMeta.key;

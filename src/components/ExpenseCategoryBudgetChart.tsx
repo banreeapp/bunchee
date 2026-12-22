@@ -21,7 +21,7 @@ import {
 import {
   DEFAULT_QUARTERLY_BUDGETS,
   EXPENSE_CATEGORIES,
-  FISCAL_MONTHS,
+  getFiscalMonths,
 } from '../data/pcuCatalog';
 import {
   LedgerTransaction,
@@ -233,18 +233,23 @@ export const ExpenseCategoryBudgetChart: React.FC<
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
 
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
+
   const selectedMonthIdx = Math.max(
     0,
-    FISCAL_MONTHS.findIndex((m) => m.key === selectedMonthKey)
+    fiscalMonths.findIndex((m) => m.key === selectedMonthKey)
   );
-  const selectedMonthInfo = FISCAL_MONTHS[selectedMonthIdx] || FISCAL_MONTHS[0];
+  const selectedMonthInfo = fiscalMonths[selectedMonthIdx] || fiscalMonths[0];
   const activeQuarter = (Math.floor(selectedMonthIdx / 3) + 1) as 1 | 2 | 3 | 4;
   const activeQuarterMonths = useMemo(
     () =>
-      FISCAL_MONTHS.slice((activeQuarter - 1) * 3, activeQuarter * 3).map(
-        (m) => m.key
-      ),
-    [activeQuarter]
+      fiscalMonths
+        .slice((activeQuarter - 1) * 3, activeQuarter * 3)
+        .map((m) => m.key),
+    [fiscalMonths, activeQuarter]
   );
 
   const normalizedBudgets = useMemo(

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
+  CalendarCheck2,
   CheckCircle2,
   Clock,
   Download,
@@ -15,8 +16,9 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { FISCAL_MONTHS } from '../data/pcuCatalog';
+import { getFiscalMonths } from '../data/pcuCatalog';
 import {
+  AdvanceLoanRecord,
   BackupSyncSettings,
   BankAccount,
   LedgerTransaction,
@@ -39,10 +41,12 @@ import {
   PcuBackupPayload,
 } from '../utils/backupJson';
 import { ConfirmModal } from './ConfirmModal';
+import { FiscalYearClosingModal } from './FiscalYearClosingModal';
 
 interface SettingsWorkspaceProps {
   settings: PcuSettings;
   transactions: LedgerTransaction[];
+  advanceLoans?: AdvanceLoanRecord[];
   selectedMonthKey: string;
   hasUnsavedChanges: boolean;
   onSaveSettings: (next: PcuSettings) => void;
@@ -50,7 +54,8 @@ interface SettingsWorkspaceProps {
   onBackupJsonNow: () => { exportedAt: string; fileName: string };
   onRestoreJsonBackup: (
     nextSettings: PcuSettings,
-    nextTxs: LedgerTransaction[]
+    nextTxs: LedgerTransaction[],
+    nextLoans?: AdvanceLoanRecord[]
   ) => void;
   onOpenPreCloseReminder: () => void;
   onUpdateBackupSync: (patch: Partial<BackupSyncSettings>) => void;
@@ -61,6 +66,7 @@ type SettingsTab = 'general' | 'projects' | 'backup';
 export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
   settings,
   transactions,
+  advanceLoans = [],
   selectedMonthKey,
   hasUnsavedChanges,
   onSaveSettings,
@@ -74,6 +80,7 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
   const [draft, setDraft] = useState<PcuSettings>(settings);
   const [savedNotice, setSavedNotice] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [closingWizardOpen, setClosingWizardOpen] = useState(false);
 
   // JSON Backup & Restore state
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -85,6 +92,11 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
   );
   const [confirmEnableAutoSync, setConfirmEnableAutoSync] = useState(false);
 
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
+
   useEffect(() => {
     setExportMonthKey(selectedMonthKey);
   }, [selectedMonthKey]);
@@ -95,9 +107,12 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
     if (
       prev.unitName !== settings.unitName ||
       prev.fiscalYearBE !== settings.fiscalYearBE ||
+      prev.fiscalStartDate !== settings.fiscalStartDate ||
       prev.bankAccounts !== settings.bankAccounts ||
       prev.projects !== settings.projects ||
-      prev.linkedSpreadsheetId !== settings.linkedSpreadsheetId
+      prev.linkedSpreadsheetId !== settings.linkedSpreadsheetId ||
+      prev.safetyBalanceThreshold !== settings.safetyBalanceThreshold ||
+      prev.previousFiscalMonthlyTotals !== settings.previousFiscalMonthlyTotals
     ) {
       setDraft(settings);
     }
@@ -130,8 +145,8 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
 
   const exportMonthInfo = useMemo(
     () =>
-      FISCAL_MONTHS.find((m) => m.key === exportMonthKey) || FISCAL_MONTHS[0],
-    [exportMonthKey]
+      fiscalMonths.find((m) => m.key === exportMonthKey) || fiscalMonths[0],
+    [fiscalMonths, exportMonthKey]
   );
 
   const exportMonthStats = useMemo(() => {
@@ -342,13 +357,25 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
         <>
           {/* Unit & Fiscal Year Info */}
           <section className="rounded-xl border border-slate-200 bg-white p-6">
-            <div className="mb-4">
-              <h2 className="text-base font-semibold text-slate-900">
-                ตั้งค่าเริ่มต้นหน่วยงานและปีงบประมาณ
-              </h2>
-              <p className="text-xs text-slate-500">
-                ข้อมูลนี้จะปรากฏบนหัวรายงานแบบ 401, 404, 407, หน้างบใบสำคัญ และงบเดือนรับ-จ่าย รวมถึงแท็บตั้งค่าใน Google Sheets
-              </p>
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  ตั้งค่าเริ่มต้นหน่วยงานและปีงบประมาณ
+                </h2>
+                <p className="text-xs text-slate-500">
+                  ข้อมูลนี้จะปรากฏบนหัวรายงานแบบ 401, 404, 407, หน้างบใบสำคัญ และงบเดือนรับ-จ่าย รวมถึงแท็บตั้งค่าใน Google Sheets
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClosingWizardOpen(true)}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-teal-300 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+              >
+                <CalendarCheck2 className="h-3.5 w-3.5" />
+                <span>
+                  ปิดบัญชีสิ้นปีงบฯ {settings.fiscalYearBE} &amp; ยกยอดปีใหม่
+                </span>
+              </button>
             </div>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -1102,7 +1129,8 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                   </h3>
                   <p className="mt-1 text-xs text-slate-500">
                     ข้อมูลทั้งหมด: {transactions.length} รายการ ·{' '}
-                    {(settings.projects || []).length} โครงการ/ทะเบียนคุม{' '}
+                    {(settings.projects || []).length} โครงการ/ทะเบียนคุม ·{' '}
+                    {advanceLoans.length} สัญญายืมเงิน{' '}
                     {hasUnsavedChanges
                       ? '(มีการแก้ไขที่ยังไม่ได้สำรอง)'
                       : '(ตรงกับไฟล์สำรองล่าสุด)'}
@@ -1134,7 +1162,7 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                       onChange={(e) => setExportMonthKey(e.target.value)}
                       className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
                     >
-                      {FISCAL_MONTHS.map((m) => (
+                      {fiscalMonths.map((m) => (
                         <option key={m.key} value={m.key}>
                           เดือน{m.label}
                         </option>
@@ -1185,6 +1213,33 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                   </button>
                 </div>
               </div>
+            </div>
+          </section>
+
+          {/* End-of-Fiscal-Year Closing & Rollover Card */}
+          <section className="rounded-xl border border-teal-200 bg-teal-50/40 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+                  <CalendarCheck2 className="h-4 w-4 text-teal-700" />
+                  <span>
+                    ปิดบัญชีสิ้นปีงบประมาณ พ.ศ. {settings.fiscalYearBE} และยกยอดเปิดปีงบ{' '}
+                    {settings.fiscalYearBE + 1}
+                  </span>
+                </h2>
+                <p className="mt-1 text-xs text-slate-600">
+                  ตรวจสอบยอดเงินคงเหลือทุกบัญชีธนาคาร โครงการ 402/404 สัญญายืมค้างเคลียร์
+                  สำรองไฟล์เก็บถาวร และยกยอดคงเหลือเป็นยอดยกมาปีงบประมาณถัดไปพร้อมฐานเปรียบเทียบ YoY โดยอัตโนมัติ
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClosingWizardOpen(true)}
+                className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                <CalendarCheck2 className="h-4 w-4" />
+                <span>เปิดขั้นตอนปิดบัญชีสิ้นปีงบประมาณ</span>
+              </button>
             </div>
           </section>
 
@@ -1447,6 +1502,7 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                 `ปีงบประมาณ: พ.ศ. ${pendingRestore.fiscalYearBE}`,
                 `จำนวนรายการในไฟล์: ${pendingRestore.transactionCount} รายการ`,
                 `จำนวนโครงการ / 402 / 404: ${pendingRestore.projectCount} รายการ`,
+                `ทะเบียนเงินยืมทดรองราชการ: ${pendingRestore.advanceLoans?.length ?? 0} สัญญา`,
                 `วันที่ส่งออกไฟล์: ${formatThaiDateTime(
                   pendingRestore.exportedAt
                 )}`,
@@ -1478,10 +1534,15 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
             } else {
               onRestoreJsonBackup(
                 pendingRestore.settings,
-                pendingRestore.transactions
+                pendingRestore.transactions,
+                pendingRestore.advanceLoans
               );
               setBackupNotice(
-                `นำเข้าข้อมูลจากไฟล์สำรองสำเร็จ (${pendingRestore.transactionCount} รายการ)`
+                `นำเข้าข้อมูลจากไฟล์สำรองสำเร็จ (${pendingRestore.transactionCount} รายการ${
+                  pendingRestore.advanceLoans
+                    ? ` · สัญญายืม ${pendingRestore.advanceLoans.length} สัญญา`
+                    : ''
+                })`
               );
             }
             setPendingRestore(null);
@@ -1509,6 +1570,22 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
             autoSyncSheetsEnabled: true,
           });
           setConfirmEnableAutoSync(false);
+        }}
+      />
+
+      <FiscalYearClosingModal
+        open={closingWizardOpen}
+        onClose={() => setClosingWizardOpen(false)}
+        settings={settings}
+        transactions={transactions}
+        advanceLoans={advanceLoans}
+        onDownloadArchiveBackup={onBackupJsonNow}
+        onCompleteClosing={(nextSettings, nextTxs, nextLoans) => {
+          onRestoreJsonBackup(nextSettings, nextTxs, nextLoans);
+          setActiveTab('backup');
+          setBackupNotice(
+            `ปิดบัญชีปีงบประมาณ พ.ศ. ${settings.fiscalYearBE} และยกยอดเปิดปีงบประมาณ พ.ศ. ${nextSettings.fiscalYearBE} เรียบร้อยแล้ว`
+          );
         }}
       />
     </form>

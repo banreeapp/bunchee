@@ -16,8 +16,8 @@ import { ArrowUpRight, BarChart3, PieChart as PieChartIcon } from 'lucide-react'
 import {
   BUDGET_SOURCES,
   DEFAULT_QUARTERLY_BUDGETS,
-  FISCAL_MONTHS,
   getBudgetSourceDef,
+  getFiscalMonths,
   inferBudgetSourceCode,
 } from '../data/pcuCatalog';
 import {
@@ -96,14 +96,18 @@ function formatAxisTick(value: number): string {
   return String(value);
 }
 
-function getQuarterInfo(monthKey: string): {
+function getQuarterInfo(
+  monthKey: string,
+  fiscalYearBE: number
+): {
   quarter: 1 | 2 | 3 | 4;
   label: string;
   monthKeys: string[];
 } {
+  const fiscalMonths = getFiscalMonths(fiscalYearBE);
   const idx = Math.max(
     0,
-    FISCAL_MONTHS.findIndex((m) => m.key === monthKey)
+    fiscalMonths.findIndex((m) => m.key === monthKey)
   );
   const qIdx = Math.floor(idx / 3);
   const quarter = (qIdx + 1) as 1 | 2 | 3 | 4;
@@ -116,7 +120,7 @@ function getQuarterInfo(monthKey: string): {
   return {
     quarter,
     label: `ไตรมาส ${quarter} (${ranges[qIdx]})`,
-    monthKeys: FISCAL_MONTHS.slice(qIdx * 3, qIdx * 3 + 3).map((m) => m.key),
+    monthKeys: fiscalMonths.slice(qIdx * 3, qIdx * 3 + 3).map((m) => m.key),
   };
 }
 
@@ -241,15 +245,20 @@ export const MaintenanceFundExpenseChart: React.FC<
   const [periodScope, setPeriodScope] = useState<PeriodScope>('annual');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
+
   const selectedMonthInfo = useMemo(
     () =>
-      FISCAL_MONTHS.find((m) => m.key === selectedMonthKey) || FISCAL_MONTHS[0],
-    [selectedMonthKey]
+      fiscalMonths.find((m) => m.key === selectedMonthKey) || fiscalMonths[0],
+    [fiscalMonths, selectedMonthKey]
   );
 
   const quarterInfo = useMemo(
-    () => getQuarterInfo(selectedMonthKey),
-    [selectedMonthKey]
+    () => getQuarterInfo(selectedMonthKey, settings.fiscalYearBE),
+    [selectedMonthKey, settings.fiscalYearBE]
   );
 
   const scopedTxs = useMemo(() => {

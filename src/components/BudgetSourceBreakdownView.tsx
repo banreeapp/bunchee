@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowRight, Layers } from 'lucide-react';
 import {
   BUDGET_SOURCES,
-  FISCAL_MONTHS,
+  getFiscalMonths,
   inferBudgetSourceCode,
 } from '../data/pcuCatalog';
 import { BudgetSourceCode, LedgerTransaction } from '../types/accounting';
@@ -23,8 +23,13 @@ export const BudgetSourceBreakdownView: React.FC<
   const [scope, setScope] = useState<ScopePeriod>('month');
   const [hideEmpty, setHideEmpty] = useState(false);
 
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(fiscalYearBE),
+    [fiscalYearBE]
+  );
+
   const monthLabel =
-    FISCAL_MONTHS.find((m) => m.key === selectedMonthKey)?.label ||
+    fiscalMonths.find((m) => m.key === selectedMonthKey)?.label ||
     selectedMonthKey;
 
   const summary = useMemo(() => {

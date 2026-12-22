@@ -21,7 +21,7 @@ import {
   Unlock,
   UploadCloud,
 } from 'lucide-react';
-import { FISCAL_MONTHS } from '../data/pcuCatalog';
+import { getFiscalMonths } from '../data/pcuCatalog';
 import {
   createPcuSpreadsheet,
   extractSpreadsheetIdFromInput,
@@ -32,6 +32,7 @@ import {
   syncAllToGoogleSheets,
 } from '../services/googleSheets';
 import {
+  AdvanceLoanRecord,
   BackupSyncSettings,
   LedgerTransaction,
   PcuSettings,
@@ -52,6 +53,7 @@ interface SheetsSyncWorkspaceProps {
   onLogout: () => void;
   settings: PcuSettings;
   transactions: LedgerTransaction[];
+  advanceLoans?: AdvanceLoanRecord[];
   selectedMonthKey: string;
   selectedDate407: string;
   autoSyncStatus: 'idle' | 'syncing' | 'error';
@@ -59,7 +61,11 @@ interface SheetsSyncWorkspaceProps {
   nextAutoSyncSeconds: number | null;
   onUpdateSettings: (next: PcuSettings) => void;
   onUpdateBackupSync: (patch: Partial<BackupSyncSettings>) => void;
-  onReplaceAllData: (nextSettings: PcuSettings, nextTxs: LedgerTransaction[]) => void;
+  onReplaceAllData: (
+    nextSettings: PcuSettings,
+    nextTxs: LedgerTransaction[],
+    nextLoans?: AdvanceLoanRecord[]
+  ) => void;
 }
 
 export const SheetsSyncWorkspace: React.FC<SheetsSyncWorkspaceProps> = ({
@@ -71,6 +77,7 @@ export const SheetsSyncWorkspace: React.FC<SheetsSyncWorkspaceProps> = ({
   onLogout,
   settings,
   transactions,
+  advanceLoans = [],
   selectedMonthKey,
   selectedDate407,
   autoSyncStatus,
@@ -323,7 +330,8 @@ export const SheetsSyncWorkspace: React.FC<SheetsSyncWorkspaceProps> = ({
         settings,
         transactions,
         selectedMonthKey,
-        selectedDate407
+        selectedDate407,
+        advanceLoans
       );
       const meta = await getSpreadsheetMetadata(
         accessToken,
@@ -355,9 +363,17 @@ export const SheetsSyncWorkspace: React.FC<SheetsSyncWorkspaceProps> = ({
         settings.linkedSpreadsheetId,
         settings
       );
-      onReplaceAllData(imported.settings, imported.transactions);
+      onReplaceAllData(
+        imported.settings,
+        imported.transactions,
+        imported.advanceLoans
+      );
       setStatusMessage(
-        `นำเข้าข้อมูลจาก "${imported.title}" สำเร็จ (${imported.transactions.length} รายการ)`
+        `นำเข้าข้อมูลจาก "${imported.title}" สำเร็จ (${imported.transactions.length} รายการ${
+          imported.advanceLoans !== undefined
+            ? ` · สัญญายืม ${imported.advanceLoans.length} รายการ`
+            : ''
+        })`
       );
     } catch (err: unknown) {
       setErrorMessage(
@@ -371,8 +387,12 @@ export const SheetsSyncWorkspace: React.FC<SheetsSyncWorkspaceProps> = ({
     }
   };
 
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
   const monthLabel =
-    FISCAL_MONTHS.find((m) => m.key === selectedMonthKey)?.label || '';
+    fiscalMonths.find((m) => m.key === selectedMonthKey)?.label || '';
 
   const formatCountdown = (sec: number | null) => {
     if (sec === null) return 'รอคำนวณรอบถัดไป';
@@ -682,7 +702,7 @@ export const SheetsSyncWorkspace: React.FC<SheetsSyncWorkspaceProps> = ({
                   เชื่อมต่อบัญชี Google เพื่อจัดการไฟล์ Google Sheets
                 </h2>
                 <p className="mt-1 text-xs text-slate-500">
-                  ระบบจะสร้างและอัปเดตไฟล์ Google Sheets แยก {totalTabCount} แท็บมาตรฐาน (ตั้งค่าเริ่มต้น, โครงการ 402/404, บันทึกรายวัน, แบบ 401/404/407, งบเดือนเกณฑ์เงินสด/คงค้าง, หน้างบใบสำคัญ, รายงานประเภทเงินคงเหลือ และสรุปรายรับ-รายจ่ายรายเดือน) ในบัญชี Google ของคุณโดยตรง
+                  ระบบจะสร้างและอัปเดตไฟล์ Google Sheets แยก {totalTabCount} แท็บมาตรฐาน (ตั้งค่าเริ่มต้น, โครงการ 402/404, บันทึกรายวัน, เงินยืมทดรองราชการ, แบบ 401/404/407, งบเดือนเกณฑ์เงินสด/คงค้าง, หน้างบใบสำคัญ, รายงานประเภทเงินคงเหลือ และสรุปรายรับ-รายจ่ายรายเดือน) ในบัญชี Google ของคุณโดยตรง
                 </p>
               </div>
 
@@ -1042,7 +1062,7 @@ export const SheetsSyncWorkspace: React.FC<SheetsSyncWorkspaceProps> = ({
         }" โดยข้อมูลเดิมในแท็บมาตรฐานทั้ง ${totalTabCount} แท็บจะถูกแทนที่ด้วยข้อมูลล่าสุดจากแอป`}
         details={[
           `แท็บที่จะอัปเดต: ${Object.values(PCU_SHEET_TABS).join(', ')}`,
-          `จำนวนรายการในสมุดรายวัน: ${transactions.length} รายการ`,
+          `จำนวนรายการในสมุดรายวัน: ${transactions.length} รายการ · ทะเบียนเงินยืม: ${advanceLoans.length} สัญญา`,
           `รายงานประจำเดือน: ${monthLabel} · แบบ 407 ณ วันที่ ${selectedDate407}`,
         ]}
         confirmLabel="ยืนยันอัปเดต Google Sheets"

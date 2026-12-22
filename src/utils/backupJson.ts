@@ -1,8 +1,14 @@
 import { DEFAULT_PCU_SETTINGS, DEFAULT_PROJECTS } from '../data/pcuCatalog';
 import {
+  AdvanceLoanPurposeType,
+  AdvanceLoanRecord,
+  AdvanceLoanSettlement,
   BackupSyncSettings,
+  BudgetSourceCode,
   LedgerTransaction,
+  PaymentMethod,
   PcuSettings,
+  PreviousFiscalMonthEntry,
 } from '../types/accounting';
 
 export interface PcuMonthlySummaryMeta {
@@ -24,8 +30,10 @@ export interface PcuBackupPayload {
   fiscalYearBE: number;
   transactionCount: number;
   projectCount: number;
+  advanceLoanCount?: number;
   settings: PcuSettings;
   transactions: LedgerTransaction[];
+  advanceLoans?: AdvanceLoanRecord[];
 }
 
 export interface BackupScheduleStatus {
@@ -112,7 +120,8 @@ export function getBackupScheduleStatus(
 export function buildBackupPayload(
   settings: PcuSettings,
   transactions: LedgerTransaction[],
-  exportedAt: string = new Date().toISOString()
+  exportedAt: string = new Date().toISOString(),
+  advanceLoans: AdvanceLoanRecord[] = []
 ): PcuBackupPayload {
   const normalizedSettings: PcuSettings = {
     ...settings,
@@ -124,23 +133,31 @@ export function buildBackupPayload(
 
   return {
     app: 'PCU Ledger',
-    schemaVersion: 1,
+    schemaVersion: 2,
     exportedAt,
     unitName: settings.unitName,
     fiscalYearBE: settings.fiscalYearBE,
     transactionCount: transactions.length,
     projectCount: (settings.projects || []).length,
+    advanceLoanCount: advanceLoans.length,
     settings: normalizedSettings,
     transactions,
+    advanceLoans,
   };
 }
 
 export function downloadBackupJson(
   settings: PcuSettings,
-  transactions: LedgerTransaction[]
+  transactions: LedgerTransaction[],
+  advanceLoans: AdvanceLoanRecord[] = []
 ): { exportedAt: string; fileName: string } {
   const exportedAt = new Date().toISOString();
-  const payload = buildBackupPayload(settings, transactions, exportedAt);
+  const payload = buildBackupPayload(
+    settings,
+    transactions,
+    exportedAt,
+    advanceLoans
+  );
   const now = new Date(exportedAt);
   const pad = (n: number) => String(n).padStart(2, '0');
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
@@ -301,18 +318,111 @@ export function parseAndValidateBackupJson(rawText: string): PcuBackupPayload {
       transferDirection: item.transferDirection,
       projectId: item.projectId ? String(item.projectId) : undefined,
       projectCode: item.projectCode ? String(item.projectCode) : undefined,
+      budgetSource: item.budgetSource
+        ? (String(item.budgetSource) as BudgetSourceCode)
+        : undefined,
       issuerName: String(item.issuerName || ''),
       notes: item.notes ? String(item.notes) : undefined,
       createdAt: String(item.createdAt || new Date().toISOString()),
     });
   }
 
+  const normalizedPrevFiscalTotals: PreviousFiscalMonthEntry[] | undefined =
+    Array.isArray(rawSettings.previousFiscalMonthlyTotals)
+      ? rawSettings.previousFiscalMonthlyTotals
+          .filter(
+            (e): e is PreviousFiscalMonthEntry =>
+              Boolean(e) &&
+              typeof e === 'object' &&
+              typeof e.fiscalMonthIndex === 'number'
+          )
+          .map((e) => ({
+            fiscalMonthIndex: Math.max(
+              0,
+              Math.min(11, Math.round(Number(e.fiscalMonthIndex)))
+            ),
+            income: Math.max(0, Number(e.income) || 0),
+            expense: Math.max(0, Number(e.expense) || 0),
+          }))
+      : undefined;
+
+  const validAdvanceLoans: AdvanceLoanRecord[] = Array.isArray(obj.advanceLoans)
+    ? obj.advanceLoans
+        .filter(
+          (l): l is Partial<AdvanceLoanRecord> =>
+            Boolean(l) && typeof l === 'object' && typeof l.amount === 'number'
+        )
+        .map((l, idx) => {
+          const payMethod: PaymentMethod =
+            l.paymentMethod === 'cash' ||
+            l.paymentMethod === 'bank' ||
+            l.paymentMethod === 'cheque'
+              ? l.paymentMethod
+              : 'cash';
+          const purposeType: AdvanceLoanPurposeType =
+            l.purposeType === 'travel' ||
+            l.purposeType === 'training' ||
+            l.purposeType === 'project' ||
+            l.purposeType === 'other'
+              ? l.purposeType
+              : 'other';
+          const settlements: AdvanceLoanSettlement[] = Array.isArray(
+            l.settlements
+          )
+            ? l.settlements
+                .filter((st) => Boolean(st) && typeof st === 'object')
+                .map((st, sIdx) => ({
+                  id: String(st.id || `settle-restored-${Date.now()}-${sIdx}`),
+                  date: String(st.date || l.borrowDate || ''),
+                  voucherDocNo: String(st.voucherDocNo || ''),
+                  receiptAmount: Math.max(0, Number(st.receiptAmount) || 0),
+                  cashReturned: Math.max(0, Number(st.cashReturned) || 0),
+                  notes: st.notes ? String(st.notes) : undefined,
+                  recordedToLedger: Boolean(st.recordedToLedger),
+                  createdAt: String(
+                    st.createdAt || new Date().toISOString()
+                  ),
+                }))
+            : [];
+          return {
+            id: String(l.id || `loan-restored-${Date.now()}-${idx}`),
+            contractNo: String(l.contractNo || ''),
+            borrowDate: String(l.borrowDate || ''),
+            dueDate: String(l.dueDate || ''),
+            borrowerName: String(l.borrowerName || ''),
+            purposeType,
+            purpose: String(l.purpose || ''),
+            amount: Math.max(0, Number(l.amount) || 0),
+            bankAccountId: String(
+              l.bankAccountId ||
+                rawSettings.bankAccounts?.[0]?.id ||
+                DEFAULT_PCU_SETTINGS.bankAccounts[0].id
+            ),
+            paymentMethod: payMethod,
+            projectId: l.projectId ? String(l.projectId) : undefined,
+            projectCode: l.projectCode ? String(l.projectCode) : undefined,
+            budgetSource: l.budgetSource
+              ? (String(l.budgetSource) as BudgetSourceCode)
+              : undefined,
+            settlements,
+            notes: l.notes ? String(l.notes) : undefined,
+            createdAt: String(l.createdAt || new Date().toISOString()),
+          };
+        })
+    : [];
+
   const mergedSettings: PcuSettings = {
     ...DEFAULT_PCU_SETTINGS,
     ...rawSettings,
     bankAccounts:
       Array.isArray(rawSettings.bankAccounts) && rawSettings.bankAccounts.length > 0
-        ? rawSettings.bankAccounts
+        ? rawSettings.bankAccounts.map((b) => ({
+            ...b,
+            safetyThreshold:
+              b.safetyThreshold !== undefined
+                ? Math.max(0, Number(b.safetyThreshold) || 0)
+                : undefined,
+          }))
         : DEFAULT_PCU_SETTINGS.bankAccounts,
     projects: Array.isArray(rawSettings.projects)
       ? rawSettings.projects
@@ -325,6 +435,11 @@ export function parseAndValidateBackupJson(rawText: string): PcuBackupPayload {
       ...DEFAULT_PCU_SETTINGS.docPrefixes,
       ...(rawSettings.docPrefixes || {}),
     },
+    safetyBalanceThreshold:
+      rawSettings.safetyBalanceThreshold !== undefined
+        ? Math.max(0, Number(rawSettings.safetyBalanceThreshold) || 0)
+        : DEFAULT_PCU_SETTINGS.safetyBalanceThreshold,
+    previousFiscalMonthlyTotals: normalizedPrevFiscalTotals,
     backupSync: normalizeBackupSyncSettings(rawSettings.backupSync),
   };
 
@@ -350,8 +465,10 @@ export function parseAndValidateBackupJson(rawText: string): PcuBackupPayload {
     fiscalYearBE: mergedSettings.fiscalYearBE,
     transactionCount: validTxs.length,
     projectCount: mergedSettings.projects.length,
+    advanceLoanCount: validAdvanceLoans.length,
     settings: mergedSettings,
     transactions: validTxs,
+    advanceLoans: Array.isArray(obj.advanceLoans) ? validAdvanceLoans : undefined,
   };
 }
 

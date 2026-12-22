@@ -23,7 +23,7 @@ import {
 import {
   DEFAULT_QUARTERLY_BUDGETS,
   EXPENSE_CATEGORIES,
-  FISCAL_MONTHS,
+  getFiscalMonths,
 } from '../data/pcuCatalog';
 import {
   LedgerTransaction,
@@ -69,42 +69,29 @@ interface BarTooltipProps {
   }>;
 }
 
-const QUARTER_META: Array<{
+const QUARTER_META_BASE: Array<{
   quarter: 1 | 2 | 3 | 4;
   label: string;
   range: string;
-  monthKeys: string[];
+  sliceStart: number;
+  sliceEnd: number;
 }> = [
-  {
-    quarter: 1,
-    label: 'ไตรมาส 1',
-    range: 'ต.ค. – ธ.ค.',
-    monthKeys: FISCAL_MONTHS.slice(0, 3).map((m) => m.key),
-  },
-  {
-    quarter: 2,
-    label: 'ไตรมาส 2',
-    range: 'ม.ค. – มี.ค.',
-    monthKeys: FISCAL_MONTHS.slice(3, 6).map((m) => m.key),
-  },
-  {
-    quarter: 3,
-    label: 'ไตรมาส 3',
-    range: 'เม.ย. – มิ.ย.',
-    monthKeys: FISCAL_MONTHS.slice(6, 9).map((m) => m.key),
-  },
-  {
-    quarter: 4,
-    label: 'ไตรมาส 4',
-    range: 'ก.ค. – ก.ย.',
-    monthKeys: FISCAL_MONTHS.slice(9, 12).map((m) => m.key),
-  },
+  { quarter: 1, label: 'ไตรมาส 1', range: 'ต.ค. – ธ.ค.', sliceStart: 0, sliceEnd: 3 },
+  { quarter: 2, label: 'ไตรมาส 2', range: 'ม.ค. – มี.ค.', sliceStart: 3, sliceEnd: 6 },
+  { quarter: 3, label: 'ไตรมาส 3', range: 'เม.ย. – มิ.ย.', sliceStart: 6, sliceEnd: 9 },
+  { quarter: 4, label: 'ไตรมาส 4', range: 'ก.ค. – ก.ย.', sliceStart: 9, sliceEnd: 12 },
 ];
 
-function getQuarterFromMonthKey(monthKey: string): 1 | 2 | 3 | 4 {
+const QUARTER_META = QUARTER_META_BASE;
+
+function getQuarterFromMonthKey(
+  monthKey: string,
+  fiscalYearBE: number = 2570
+): 1 | 2 | 3 | 4 {
+  const fiscalMonths = getFiscalMonths(fiscalYearBE);
   const idx = Math.max(
     0,
-    FISCAL_MONTHS.findIndex((m) => m.key === monthKey)
+    fiscalMonths.findIndex((m) => m.key === monthKey)
   );
   return (Math.floor(idx / 3) + 1) as 1 | 2 | 3 | 4;
 }
@@ -220,8 +207,24 @@ export const RemainingBudgetPanel: React.FC<RemainingBudgetPanelProps> = ({
   onSelectMonth,
   onUpdateQuarterlyBudgets,
 }) => {
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
+
+  const quarterMonthKeysMap = useMemo(
+    () =>
+      QUARTER_META_BASE.map((q) => ({
+        ...q,
+        monthKeys: fiscalMonths
+          .slice(q.sliceStart, q.sliceEnd)
+          .map((m) => m.key),
+      })),
+    [fiscalMonths]
+  );
+
   const [scope, setScope] = useState<QuarterScope>(() =>
-    getQuarterFromMonthKey(selectedMonthKey)
+    getQuarterFromMonthKey(selectedMonthKey, settings.fiscalYearBE)
   );
   const [showAll14, setShowAll14] = useState(false);
   const [selectedCategoryCode, setSelectedCategoryCode] = useState<string | null>(
@@ -230,9 +233,9 @@ export const RemainingBudgetPanel: React.FC<RemainingBudgetPanelProps> = ({
 
   // Sync active quarter when user clicks another month in Dashboard
   useEffect(() => {
-    const q = getQuarterFromMonthKey(selectedMonthKey);
+    const q = getQuarterFromMonthKey(selectedMonthKey, settings.fiscalYearBE);
     setScope((prev) => (prev === 'all' ? 'all' : q));
-  }, [selectedMonthKey]);
+  }, [selectedMonthKey, settings.fiscalYearBE]);
 
   const normalizedBudgets = useMemo(
     () => normalizeBudgetsWithCategories(settings.quarterlyBudgets),
@@ -242,7 +245,7 @@ export const RemainingBudgetPanel: React.FC<RemainingBudgetPanelProps> = ({
   // Editor state
   const [editingCategories, setEditingCategories] = useState(false);
   const [editQuarter, setEditQuarter] = useState<1 | 2 | 3 | 4>(() =>
-    getQuarterFromMonthKey(selectedMonthKey)
+    getQuarterFromMonthKey(selectedMonthKey, settings.fiscalYearBE)
   );
   const [syncQuarterlyTotal, setSyncQuarterlyTotal] = useState(true);
   const [draftBudgets, setDraftBudgets] =
@@ -254,11 +257,11 @@ export const RemainingBudgetPanel: React.FC<RemainingBudgetPanelProps> = ({
 
   const activeScopeMonthKeys = useMemo(() => {
     if (scope === 'all') {
-      return FISCAL_MONTHS.map((m) => m.key);
+      return fiscalMonths.map((m) => m.key);
     }
-    const meta = QUARTER_META.find((q) => q.quarter === scope);
+    const meta = quarterMonthKeysMap.find((q) => q.quarter === scope);
     return meta ? meta.monthKeys : [];
-  }, [scope]);
+  }, [scope, fiscalMonths, quarterMonthKeysMap]);
 
   const scopedExpenses = useMemo(
     () =>
@@ -462,13 +465,13 @@ export const RemainingBudgetPanel: React.FC<RemainingBudgetPanelProps> = ({
         <div className="no-print flex flex-wrap items-center gap-2">
           {/* Quarter / Full-Year Segmented Selector */}
           <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
-            {QUARTER_META.map((q) => (
+            {quarterMonthKeysMap.map((q) => (
               <button
                 key={q.quarter}
                 type="button"
                 onClick={() => {
                   setScope(q.quarter);
-                  onSelectMonth(q.monthKeys[0]);
+                  if (q.monthKeys[0]) onSelectMonth(q.monthKeys[0]);
                 }}
                 className={`whitespace-nowrap rounded-md px-2.5 py-1 font-semibold transition-colors ${
                   scope === q.quarter

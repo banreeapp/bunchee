@@ -27,7 +27,7 @@ import {
 import {
   DEFAULT_QUARTERLY_BUDGETS,
   EXPENSE_CATEGORIES,
-  FISCAL_MONTHS,
+  getFiscalMonths,
 } from '../data/pcuCatalog';
 import {
   LedgerTransaction,
@@ -167,6 +167,8 @@ const DashboardLineTooltip: React.FC<{
   );
 };
 
+type DashboardTab = 'overview' | 'budget' | 'operations';
+
 export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   settings,
   transactions,
@@ -176,6 +178,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   onUpdateSettings,
   onNavigate,
 }) => {
+  const [activeTab, setActiveTab] = useState<DashboardTab>('overview');
   const [projectScope, setProjectScope] = useState<ProjectScopeFilter>('all');
   const [paymentFilter, setPaymentFilter] = useState<'all' | PaymentMethod>(
     'all'
@@ -189,6 +192,11 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   const [showNetLine, setShowNetLine] = useState(false);
   const [showBalanceLine, setShowBalanceLine] = useState(false);
   const [showAvgExpenseRef, setShowAvgExpenseRef] = useState(true);
+
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
 
   // Filtered non-transfer transactions for trend & category analytics
   const filteredTxs = useMemo(() => {
@@ -222,7 +230,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
 
   const monthlySeries = useMemo<MonthlyLineDatum[]>(() => {
     let running = openingBase;
-    return FISCAL_MONTHS.map((m) => {
+    return fiscalMonths.map((m) => {
       const mTxs = filteredTxs.filter((t) => getMonthKey(t.date) === m.key);
       const income = mTxs
         .filter((t) => t.type === 'income')
@@ -244,7 +252,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
         spendRatio: income > 0 ? (expense / income) * 100 : null,
       };
     });
-  }, [filteredTxs, openingBase]);
+  }, [fiscalMonths, filteredTxs, openingBase]);
 
   const annualSummary = useMemo(() => {
     const totalIncome = monthlySeries.reduce((s, d) => s + d.income, 0);
@@ -310,16 +318,16 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
 
   const selectedMonthIdx = Math.max(
     0,
-    FISCAL_MONTHS.findIndex((m) => m.key === selectedMonthKey)
+    fiscalMonths.findIndex((m) => m.key === selectedMonthKey)
   );
-  const selectedMonthInfo = FISCAL_MONTHS[selectedMonthIdx];
+  const selectedMonthInfo = fiscalMonths[selectedMonthIdx] || fiscalMonths[0];
   const selectedMonthStats =
     monthlySeries[selectedMonthIdx] || monthlySeries[0];
 
   const activeQuarterSummary = useMemo(() => {
     const qIdx = Math.floor(selectedMonthIdx / 3);
     const quarter = (qIdx + 1) as 1 | 2 | 3 | 4;
-    const qMonthKeys = FISCAL_MONTHS.slice(qIdx * 3, qIdx * 3 + 3).map(
+    const qMonthKeys = fiscalMonths.slice(qIdx * 3, qIdx * 3 + 3).map(
       (m) => m.key
     );
     const qActualExpense = filteredTxs
@@ -357,7 +365,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
       remaining,
       usedPct,
     };
-  }, [selectedMonthIdx, filteredTxs, settings.quarterlyBudgets]);
+  }, [selectedMonthIdx, fiscalMonths, filteredTxs, settings.quarterlyBudgets]);
 
   const selectedMonthTopExpenses = useMemo(() => {
     const map = new Map<string, { code: string; label: string; amount: number; count: number }>();
@@ -408,8 +416,8 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
 
   const stepMonth = (delta: -1 | 1) => {
     const nextIdx = selectedMonthIdx + delta;
-    if (nextIdx >= 0 && nextIdx < FISCAL_MONTHS.length) {
-      onChangeMonth(FISCAL_MONTHS[nextIdx].key);
+    if (nextIdx >= 0 && nextIdx < fiscalMonths.length) {
+      onChangeMonth(fiscalMonths[nextIdx].key);
     }
   };
 
@@ -716,11 +724,50 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
         </div>
       </section>
 
-      {/* Main Recharts Interactive LineChart Section */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">
+      {/* Dashboard Sub-Tab Navigation */}
+      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-2.5">
+        <div className="inline-flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 text-xs">
+          {(
+            [
+              { id: 'overview', label: 'ภาพรวมและแนวโน้มรายปี' },
+              { id: 'budget', label: 'งบประมาณและสัดส่วนรายจ่าย' },
+              { id: 'operations', label: 'เจาะลึกเดือน ภาษี และตาราง 12 เดือน' },
+            ] as const
+          ).map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`whitespace-nowrap rounded-md px-3.5 py-1.5 font-semibold transition-colors ${
+                  active
+                    ? 'bg-white text-teal-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-2 text-xs text-slate-600">
+          <span>เดือนที่กำลังดู:</span>
+          <span className="font-semibold text-teal-800">
+            {selectedMonthInfo.label}
+          </span>
+        </div>
+      </div>
+
+      {/* TAB 1: Overview & Multi-Year Trends */}
+      {activeTab === 'overview' && (
+        <>
+          {/* Main Recharts Interactive LineChart Section */}
+          <section className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
               แนวโน้มเปรียบเทียบรายรับ - รายจ่ายรายเดือน (ปีงบประมาณ{' '}
               {settings.fiscalYearBE})
             </h2>
@@ -940,6 +987,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
       <SixMonthTrendChart
         filteredTransactions={filteredTxs}
         selectedMonthKey={selectedMonthKey}
+        fiscalYearBE={settings.fiscalYearBE}
         onSelectMonth={onChangeMonth}
       />
 
@@ -951,62 +999,72 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
         onSelectMonth={onChangeMonth}
         onUpdateSettings={onUpdateSettings}
       />
+        </>
+      )}
 
-      {/* Maintenance Fund Expense Proportions & Budget Comparison (Recharts Donut + Bar) */}
-      <MaintenanceFundExpenseChart
-        settings={settings}
-        filteredTransactions={filteredTxs}
-        selectedMonthKey={selectedMonthKey}
-        onSelectMonth={onChangeMonth}
-        onNavigate={onNavigate}
-      />
+      {/* TAB 2: Budget & Expense Proportions */}
+      {activeTab === 'budget' && (
+        <>
+          {/* Maintenance Fund Expense Proportions & Budget Comparison (Recharts Donut + Bar) */}
+          <MaintenanceFundExpenseChart
+            settings={settings}
+            filteredTransactions={filteredTxs}
+            selectedMonthKey={selectedMonthKey}
+            onSelectMonth={onChangeMonth}
+            onNavigate={onNavigate}
+          />
 
-      {/* Deep-Dive Expense Category Pie Chart Dashboard */}
-      <ExpenseBreakdownPieChart
-        settings={settings}
-        filteredTransactions={filteredTxs}
-        selectedMonthKey={selectedMonthKey}
-        onSelectMonth={onChangeMonth}
-        onNavigate={onNavigate}
-      />
+          {/* Deep-Dive Expense Category Pie Chart Dashboard */}
+          <ExpenseBreakdownPieChart
+            settings={settings}
+            filteredTransactions={filteredTxs}
+            selectedMonthKey={selectedMonthKey}
+            onSelectMonth={onChangeMonth}
+            onNavigate={onNavigate}
+          />
 
-      {/* Quarterly Cumulative Income & Expense vs Budget Target BarChart */}
-      <QuarterlyBudgetChart
-        settings={settings}
-        filteredTransactions={filteredTxs}
-        selectedMonthKey={selectedMonthKey}
-        onSelectMonth={onChangeMonth}
-        onUpdateQuarterlyBudgets={onUpdateQuarterlyBudgets}
-      />
+          {/* Quarterly Cumulative Income & Expense vs Budget Target BarChart */}
+          <QuarterlyBudgetChart
+            settings={settings}
+            filteredTransactions={filteredTxs}
+            selectedMonthKey={selectedMonthKey}
+            onSelectMonth={onChangeMonth}
+            onUpdateQuarterlyBudgets={onUpdateQuarterlyBudgets}
+          />
 
-      {/* Long-Term Monthly Disbursement vs Planned Budget LineChart */}
-      <AnnualBudgetTrendChart
-        settings={settings}
-        filteredTransactions={filteredTxs}
-        selectedMonthKey={selectedMonthKey}
-        onSelectMonth={onChangeMonth}
-      />
+          {/* Long-Term Monthly Disbursement vs Planned Budget LineChart */}
+          <AnnualBudgetTrendChart
+            settings={settings}
+            filteredTransactions={filteredTxs}
+            selectedMonthKey={selectedMonthKey}
+            onSelectMonth={onChangeMonth}
+          />
 
-      {/* Remaining Budget Status by Category (Quarterly Budget vs Actual Expense) */}
-      <RemainingBudgetPanel
-        settings={settings}
-        filteredTransactions={filteredTxs}
-        selectedMonthKey={selectedMonthKey}
-        onSelectMonth={onChangeMonth}
-        onUpdateQuarterlyBudgets={onUpdateQuarterlyBudgets}
-      />
+          {/* Remaining Budget Status by Category (Quarterly Budget vs Actual Expense) */}
+          <RemainingBudgetPanel
+            settings={settings}
+            filteredTransactions={filteredTxs}
+            selectedMonthKey={selectedMonthKey}
+            onSelectMonth={onChangeMonth}
+            onUpdateQuarterlyBudgets={onUpdateQuarterlyBudgets}
+          />
+        </>
+      )}
 
-      {/* Tax Calendar Widget (ภ.ง.ด. 1, 3, 53, 1ก & WHT Reconciliation) */}
-      <TaxCalendarWidget
-        settings={settings}
-        transactions={transactions}
-        selectedMonthKey={selectedMonthKey}
-        onSelectMonth={onChangeMonth}
-        onNavigate={onNavigate}
-      />
+      {/* TAB 3: Monthly Drill-Down, Tax Calendar & 12-Month Table */}
+      {activeTab === 'operations' && (
+        <>
+          {/* Tax Calendar Widget (ภ.ง.ด. 1, 3, 53, 1ก & WHT Reconciliation) */}
+          <TaxCalendarWidget
+            settings={settings}
+            transactions={transactions}
+            selectedMonthKey={selectedMonthKey}
+            onSelectMonth={onChangeMonth}
+            onNavigate={onNavigate}
+          />
 
-      {/* Interactive Drill-Down Row */}
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Interactive Drill-Down Row */}
+          <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: Selected Month Inspector */}
         <div className="rounded-xl border border-slate-200 bg-white p-5 lg:col-span-6">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
@@ -1031,7 +1089,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                 onChange={(e) => onChangeMonth(e.target.value)}
                 className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-800"
               >
-                {FISCAL_MONTHS.map((m) => (
+                {fiscalMonths.map((m) => (
                   <option key={m.key} value={m.key}>
                     {m.label}
                   </option>
@@ -1039,7 +1097,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               </select>
               <button
                 type="button"
-                disabled={selectedMonthIdx === FISCAL_MONTHS.length - 1}
+                disabled={selectedMonthIdx === fiscalMonths.length - 1}
                 onClick={() => stepMonth(1)}
                 className="rounded-md border border-slate-200 p-1 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
                 title="เดือนถัดไป"
@@ -1361,6 +1419,8 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
           </table>
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 };

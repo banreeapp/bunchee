@@ -11,7 +11,10 @@ import {
   YAxis,
 } from 'recharts';
 import { Activity, TrendingDown, TrendingUp } from 'lucide-react';
-import { DEFAULT_QUARTERLY_BUDGETS, FISCAL_MONTHS } from '../data/pcuCatalog';
+import {
+  DEFAULT_QUARTERLY_BUDGETS,
+  getFiscalMonths,
+} from '../data/pcuCatalog';
 import { LedgerTransaction, PcuSettings } from '../types/accounting';
 import { formatMoney, getMonthKey } from '../utils/accountingMath';
 
@@ -206,11 +209,16 @@ export const AnnualBudgetTrendChart: React.FC<AnnualBudgetTrendChartProps> = ({
     [quarterlyTargets]
   );
 
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
+
   const trendSeries = useMemo<BudgetTrendDatum[]>(() => {
     let cumActual = 0;
     let cumBudgetPlan = 0;
 
-    return FISCAL_MONTHS.map((m, idx) => {
+    return fiscalMonths.map((m, idx) => {
       const quarter = (Math.floor(idx / 3) + 1) as 1 | 2 | 3 | 4;
       const qTarget =
         quarterlyTargets.find((q) => q.quarter === quarter)?.expenseTarget || 0;
@@ -240,7 +248,7 @@ export const AnnualBudgetTrendChart: React.FC<AnnualBudgetTrendChartProps> = ({
         txCount: monthExpenses.length,
       };
     });
-  }, [filteredTransactions, quarterlyTargets, annualBudgetTotal]);
+  }, [fiscalMonths, filteredTransactions, quarterlyTargets, annualBudgetTotal]);
 
   const pacingInsights = useMemo(() => {
     const selectedIdx = Math.max(
@@ -279,8 +287,8 @@ export const AnnualBudgetTrendChart: React.FC<AnnualBudgetTrendChartProps> = ({
 
   const selectedMonthInfo = useMemo(
     () =>
-      FISCAL_MONTHS.find((m) => m.key === selectedMonthKey) || FISCAL_MONTHS[0],
-    [selectedMonthKey]
+      fiscalMonths.find((m) => m.key === selectedMonthKey) || fiscalMonths[0],
+    [fiscalMonths, selectedMonthKey]
   );
 
   return (

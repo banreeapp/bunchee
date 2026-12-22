@@ -13,7 +13,7 @@ import {
 import {
   buildCategoriesPromptText,
   EXPENSE_CATEGORIES,
-  FISCAL_MONTHS,
+  getFiscalMonths,
   INCOME_CATEGORIES,
 } from '../data/pcuCatalog';
 import {
@@ -211,8 +211,13 @@ export const AiAccountantWorkspace: React.FC<AiAccountantWorkspaceProps> = ({
     Array<{ role: 'user' | 'model'; text: string }>
   >([]);
 
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
+
   const monthInfo =
-    FISCAL_MONTHS.find((m) => m.key === selectedMonthKey) || FISCAL_MONTHS[0];
+    fiscalMonths.find((m) => m.key === selectedMonthKey) || fiscalMonths[0];
 
   const monthly = useMemo(
     () => computeMonthlyStatement(settings, transactions, selectedMonthKey),

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FileText, Printer, X } from 'lucide-react';
-import { FISCAL_MONTHS } from '../data/pcuCatalog';
+import { getFiscalMonths } from '../data/pcuCatalog';
 import { LedgerTransaction, PcuSettings } from '../types/accounting';
 import {
   bahtText,
@@ -39,8 +39,13 @@ export const SummaryPrintModal: React.FC<SummaryPrintModalProps> = ({
   const [includeSignatures, setIncludeSignatures] = useState(true);
   const [includeChartsOnCurrent, setIncludeChartsOnCurrent] = useState(false);
 
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
+
   const monthInfo =
-    FISCAL_MONTHS.find((m) => m.key === selectedMonthKey) || FISCAL_MONTHS[0];
+    fiscalMonths.find((m) => m.key === selectedMonthKey) || fiscalMonths[0];
 
   const monthly = useMemo(
     () => computeMonthlyStatement(settings, transactions, selectedMonthKey),

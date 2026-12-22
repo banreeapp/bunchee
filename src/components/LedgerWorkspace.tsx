@@ -18,8 +18,8 @@ import {
   ACCRUAL_SELECTABLE_LEAVES,
   BUDGET_SOURCES,
   EXPENSE_CATEGORIES,
-  FISCAL_MONTHS,
   getBudgetSourceDef,
+  getFiscalMonths,
   INCOME_CATEGORIES,
   inferBudgetSourceCode,
   resolveAccrualExpenseCode,
@@ -104,6 +104,8 @@ function getWhtPresetForCategory(categoryCode: string): WhtPreset {
 interface LedgerWorkspaceProps {
   settings: PcuSettings;
   transactions: LedgerTransaction[];
+  advanceLoans?: AdvanceLoanRecord[];
+  onSaveAdvanceLoans?: (nextLoans: AdvanceLoanRecord[]) => void;
   selectedMonthKey: string;
   onChangeMonth: (monthKey: string) => void;
   onAddTransaction: (tx: Omit<LedgerTransaction, 'id' | 'createdAt'>) => void;
@@ -115,6 +117,8 @@ interface LedgerWorkspaceProps {
 export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
   settings,
   transactions,
+  advanceLoans: propAdvanceLoans,
+  onSaveAdvanceLoans,
   selectedMonthKey,
   onChangeMonth,
   onAddTransaction,
@@ -156,8 +160,15 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
   const [autoRecordWhtIncome, setAutoRecordWhtIncome] =
     useState<boolean>(false);
 
-  // Advance Loans state (persisted locally for minimal churn)
-  const [advanceLoans, setAdvanceLoans] = useState<AdvanceLoanRecord[]>(() => {
+  const fiscalMonths = useMemo(
+    () => getFiscalMonths(settings.fiscalYearBE),
+    [settings.fiscalYearBE]
+  );
+
+  // Advance Loans state (synced from App.tsx when provided; local fallback if standalone)
+  const [localAdvanceLoans, setLocalAdvanceLoans] = useState<
+    AdvanceLoanRecord[]
+  >(() => {
     try {
       const raw = localStorage.getItem(STORAGE_ADVANCE_LOANS_KEY);
       if (raw) {
@@ -171,15 +182,19 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
   });
 
   useEffect(() => {
+    if (propAdvanceLoans !== undefined) return;
     try {
       localStorage.setItem(
         STORAGE_ADVANCE_LOANS_KEY,
-        JSON.stringify(advanceLoans)
+        JSON.stringify(localAdvanceLoans)
       );
     } catch {
       // Ignore quota or storage errors
     }
-  }, [advanceLoans]);
+  }, [localAdvanceLoans, propAdvanceLoans]);
+
+  const advanceLoans = propAdvanceLoans ?? localAdvanceLoans;
+  const handleSaveLoans = onSaveAdvanceLoans ?? setLocalAdvanceLoans;
 
   const openAdvanceLoanCount = useMemo(
     () =>
@@ -658,7 +673,7 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
           </p>
           <p className="mt-1 text-xs text-slate-500">
             บาท ·{' '}
-            {FISCAL_MONTHS.find((m) => m.key === selectedMonthKey)?.label || ''}
+            {fiscalMonths.find((m) => m.key === selectedMonthKey)?.label || ''}
           </p>
         </div>
 
@@ -1385,7 +1400,7 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
               }}
               className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
             >
-              {FISCAL_MONTHS.map((m) => (
+              {fiscalMonths.map((m) => (
                 <option key={m.key} value={m.key}>
                   เดือน{m.label}
                 </option>
@@ -1586,7 +1601,7 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
             settings={settings}
             loans={advanceLoans}
             selectedMonthKey={selectedMonthKey}
-            onSaveLoans={setAdvanceLoans}
+            onSaveLoans={handleSaveLoans}
             onAddTransaction={onAddTransaction}
           />
         ) : filteredTransactions.length === 0 ? (
