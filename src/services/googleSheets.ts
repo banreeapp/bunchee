@@ -2,6 +2,8 @@ import {
   AdvanceLoanPurposeType,
   AdvanceLoanRecord,
   AdvanceLoanSettlement,
+  BankReconciliationItem,
+  BankReconciliationRecord,
   BudgetSourceCode,
   LedgerTransaction,
   PaymentMethod,
@@ -36,6 +38,7 @@ export const PCU_SHEET_TABS = {
   PROJECTS: 'โครงการ_402_404',
   LEDGER: 'บันทึกรายวัน',
   ADVANCE_LOANS: 'เงินยืมทดรองราชการ',
+  BANK_RECONCILIATIONS: 'งบกระทบยอดธนาคาร',
   FORM_401: 'แบบ401_บัญชีเงินสด',
   FORM_404: 'แบบ404_คุมเงินนอกงบ',
   FORM_407: 'แบบ407_คงเหลือประจำวัน',
@@ -211,7 +214,8 @@ export async function syncAllToGoogleSheets(
   transactions: LedgerTransaction[],
   selectedMonthKey: string,
   selectedDate407: string,
-  advanceLoans: AdvanceLoanRecord[] = []
+  advanceLoans: AdvanceLoanRecord[] = [],
+  bankReconciliations: BankReconciliationRecord[] = []
 ): Promise<{ updatedTabs: string[]; totalRows: number }> {
   const meta = await ensureRequiredTabs(accessToken, spreadsheetId);
   const sortedTxs = sortTransactionsChronological(transactions);
@@ -242,6 +246,7 @@ export async function syncAllToGoogleSheets(
     ['ผู้สั่งจ่ายเช็ค 2', settings.officers.chequeSigner2, ''],
     ['ผู้สั่งจ่ายเช็ค 3', settings.officers.chequeSigner3, ''],
     ['เกณฑ์เตือนเงินคงเหลือรวม (บาท)', settings.safetyBalanceThreshold ?? 50000, 'แจ้งเตือนบน Dashboard'],
+    ['เลขประจำตัวผู้เสียภาษีหน่วยงาน', settings.unitTaxId || '', 'ใช้พิมพ์หนังสือรับรอง 50 ทวิ'],
     [
       'ยอดปีงบประมาณก่อนหน้า (JSON)',
       JSON.stringify(settings.previousFiscalMonthlyTotals || []),
@@ -400,6 +405,41 @@ export async function syncAllToGoogleSheets(
         loan.notes || '',
         JSON.stringify(loan.settlements || []),
         loan.createdAt,
+      ];
+    }),
+  ];
+
+  // 3.6 งบกระทบยอดธนาคาร
+  const bankReconRows: (string | number)[][] = [
+    [
+      'รหัสกระทบยอด',
+      'รหัสบัญชีธนาคาร',
+      'ชื่อบัญชีธนาคาร',
+      'เดือนบัญชี',
+      'ยอดตาม Statement (บาท)',
+      'สถานะ',
+      'วันที่รับรอง',
+      'หมายเหตุ',
+      'เช็คที่ขึ้นเงินแล้ว (JSON)',
+      'รายการปรับปรุง (JSON)',
+      'อัปเดตล่าสุด',
+    ],
+    ...bankReconciliations.map((rec) => {
+      const bankName =
+        settings.bankAccounts.find((b) => b.id === rec.bankAccountId)?.name ||
+        rec.bankAccountId;
+      return [
+        rec.id,
+        rec.bankAccountId,
+        bankName,
+        rec.monthKey,
+        rec.statementEndingBalance,
+        rec.status === 'reconciled' ? 'รับรองแล้ว' : 'ฉบับร่าง',
+        rec.reconciledAt || '',
+        rec.notes || '',
+        JSON.stringify(rec.clearedChequeTxIds || []),
+        JSON.stringify(rec.adjustments || []),
+        rec.updatedAt,
       ];
     }),
   ];
@@ -657,6 +697,7 @@ export async function syncAllToGoogleSheets(
     { title: PCU_SHEET_TABS.PROJECTS, values: projectRows },
     { title: PCU_SHEET_TABS.LEDGER, values: ledgerRows },
     { title: PCU_SHEET_TABS.ADVANCE_LOANS, values: advanceLoanRows },
+    { title: PCU_SHEET_TABS.BANK_RECONCILIATIONS, values: bankReconRows },
     { title: PCU_SHEET_TABS.FORM_401, values: form401Rows },
     { title: PCU_SHEET_TABS.FORM_404, values: form404Rows },
     { title: PCU_SHEET_TABS.FORM_407, values: form407Rows },
@@ -717,7 +758,8 @@ export async function syncAllToGoogleSheets(
       tab.title === PCU_SHEET_TABS.SETTINGS ||
       tab.title === PCU_SHEET_TABS.PROJECTS ||
       tab.title === PCU_SHEET_TABS.LEDGER ||
-      tab.title === PCU_SHEET_TABS.ADVANCE_LOANS
+      tab.title === PCU_SHEET_TABS.ADVANCE_LOANS ||
+      tab.title === PCU_SHEET_TABS.BANK_RECONCILIATIONS
         ? 0
         : 2;
     formatRequests.push({
@@ -772,6 +814,7 @@ export async function importFromGoogleSheets(
   transactions: LedgerTransaction[];
   settings: PcuSettings;
   advanceLoans?: AdvanceLoanRecord[];
+  bankReconciliations?: BankReconciliationRecord[];
 }> {
   const meta = await getSpreadsheetMetadata(accessToken, spreadsheetId);
   const availableTabs = new Set(meta.sheets.map((s) => s.properties.title));
@@ -986,6 +1029,8 @@ export async function importFromGoogleSheets(
       bankAccounts:
         parsedBanks.length > 0 ? parsedBanks : updatedSettings.bankAccounts,
       safetyBalanceThreshold: parsedSafetyGlobal,
+      unitTaxId:
+        kv.get('เลขประจำตัวผู้เสียภาษีหน่วยงาน')?.val || updatedSettings.unitTaxId,
       previousFiscalMonthlyTotals: parsedPrevFiscalTotals,
     };
   }
@@ -1087,10 +1132,64 @@ export async function importFromGoogleSheets(
     importedLoans = parsedLoans;
   }
 
+  let importedRecons: BankReconciliationRecord[] | undefined;
+  if (availableTabs.has(PCU_SHEET_TABS.BANK_RECONCILIATIONS)) {
+    const reconRange = encodeURIComponent(
+      escapeSheetRange(PCU_SHEET_TABS.BANK_RECONCILIATIONS, 'A1:K500')
+    );
+    const reconRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}/values/${reconRange}`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      }
+    );
+    const reconData = await parseGoogleResponse<{ values?: string[][] }>(reconRes);
+    const rRows = reconData.values || [];
+    const parsedRecons: BankReconciliationRecord[] = [];
+    for (let i = 1; i < rRows.length; i++) {
+      const rr = rRows[i];
+      if (!rr || !rr[1] || !rr[3]) continue;
+      let clearedIds: string[] = [];
+      if (rr[8]) {
+        try {
+          const arr = JSON.parse(rr[8]);
+          if (Array.isArray(arr)) clearedIds = arr.map(String);
+        } catch {
+          // Ignore malformed JSON
+        }
+      }
+      let adjustments: BankReconciliationItem[] = [];
+      if (rr[9]) {
+        try {
+          const arr = JSON.parse(rr[9]);
+          if (Array.isArray(arr)) adjustments = arr;
+        } catch {
+          // Ignore malformed JSON
+        }
+      }
+      parsedRecons.push({
+        id: rr[0] || `${rr[1]}::${rr[3]}`,
+        bankAccountId: rr[1],
+        monthKey: rr[3],
+        statementEndingBalance: Number(String(rr[4] || '0').replace(/,/g, '')) || 0,
+        status: rr[5] === 'รับรองแล้ว' ? 'reconciled' : 'draft',
+        reconciledAt: rr[6] || undefined,
+        notes: rr[7] || undefined,
+        clearedChequeTxIds: clearedIds,
+        adjustments,
+        updatedAt: rr[10] || new Date().toISOString(),
+      });
+    }
+    importedRecons = parsedRecons;
+  }
+
   return {
     title: meta.properties.title,
     transactions,
     settings: updatedSettings,
     advanceLoans: importedLoans,
+    bankReconciliations: importedRecons,
   };
 }

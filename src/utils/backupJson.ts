@@ -4,11 +4,14 @@ import {
   AdvanceLoanRecord,
   AdvanceLoanSettlement,
   BackupSyncSettings,
+  BankReconciliationItem,
+  BankReconciliationRecord,
   BudgetSourceCode,
   LedgerTransaction,
   PaymentMethod,
   PcuSettings,
   PreviousFiscalMonthEntry,
+  ReconciliationAdjustKind,
 } from '../types/accounting';
 
 export interface PcuMonthlySummaryMeta {
@@ -31,9 +34,11 @@ export interface PcuBackupPayload {
   transactionCount: number;
   projectCount: number;
   advanceLoanCount?: number;
+  bankReconciliationCount?: number;
   settings: PcuSettings;
   transactions: LedgerTransaction[];
   advanceLoans?: AdvanceLoanRecord[];
+  bankReconciliations?: BankReconciliationRecord[];
 }
 
 export interface BackupScheduleStatus {
@@ -121,7 +126,8 @@ export function buildBackupPayload(
   settings: PcuSettings,
   transactions: LedgerTransaction[],
   exportedAt: string = new Date().toISOString(),
-  advanceLoans: AdvanceLoanRecord[] = []
+  advanceLoans: AdvanceLoanRecord[] = [],
+  bankReconciliations: BankReconciliationRecord[] = []
 ): PcuBackupPayload {
   const normalizedSettings: PcuSettings = {
     ...settings,
@@ -140,23 +146,27 @@ export function buildBackupPayload(
     transactionCount: transactions.length,
     projectCount: (settings.projects || []).length,
     advanceLoanCount: advanceLoans.length,
+    bankReconciliationCount: bankReconciliations.length,
     settings: normalizedSettings,
     transactions,
     advanceLoans,
+    bankReconciliations,
   };
 }
 
 export function downloadBackupJson(
   settings: PcuSettings,
   transactions: LedgerTransaction[],
-  advanceLoans: AdvanceLoanRecord[] = []
+  advanceLoans: AdvanceLoanRecord[] = [],
+  bankReconciliations: BankReconciliationRecord[] = []
 ): { exportedAt: string; fileName: string } {
   const exportedAt = new Date().toISOString();
   const payload = buildBackupPayload(
     settings,
     transactions,
     exportedAt,
-    advanceLoans
+    advanceLoans,
+    bankReconciliations
   );
   const now = new Date(exportedAt);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -411,6 +421,62 @@ export function parseAndValidateBackupJson(rawText: string): PcuBackupPayload {
         })
     : [];
 
+  const validReconciliations: BankReconciliationRecord[] = Array.isArray(
+    obj.bankReconciliations
+  )
+    ? obj.bankReconciliations
+        .filter(
+          (r): r is Partial<BankReconciliationRecord> =>
+            Boolean(r) &&
+            typeof r === 'object' &&
+            Boolean(r.bankAccountId) &&
+            Boolean(r.monthKey)
+        )
+        .map((r) => {
+          const validKinds = new Set<ReconciliationAdjustKind>([
+            'outstanding_cheque',
+            'deposit_in_transit',
+            'bank_interest_unrecorded',
+            'bank_fee_unrecorded',
+            'other_bank_adj',
+            'other_book_adj',
+          ]);
+          const adjustments: BankReconciliationItem[] = Array.isArray(
+            r.adjustments
+          )
+            ? r.adjustments
+                .filter((a) => Boolean(a) && typeof a === 'object')
+                .map((a, idx) => ({
+                  id: String(a.id || `recon-adj-${idx}`),
+                  kind: validKinds.has(a.kind as ReconciliationAdjustKind)
+                    ? (a.kind as ReconciliationAdjustKind)
+                    : 'other_bank_adj',
+                  docDate: String(a.docDate || ''),
+                  docNo: String(a.docNo || ''),
+                  description: String(a.description || ''),
+                  amount: Math.max(0, Number(a.amount) || 0),
+                  sign: a.sign === -1 ? -1 : a.sign === 1 ? 1 : undefined,
+                  linkedTxId: a.linkedTxId ? String(a.linkedTxId) : undefined,
+                  recordedToLedger: Boolean(a.recordedToLedger),
+                }))
+            : [];
+          return {
+            id: String(r.id || `${r.bankAccountId}::${r.monthKey}`),
+            bankAccountId: String(r.bankAccountId),
+            monthKey: String(r.monthKey),
+            statementEndingBalance: Number(r.statementEndingBalance) || 0,
+            clearedChequeTxIds: Array.isArray(r.clearedChequeTxIds)
+              ? r.clearedChequeTxIds.map(String)
+              : [],
+            adjustments,
+            notes: r.notes ? String(r.notes) : undefined,
+            status: r.status === 'reconciled' ? 'reconciled' : 'draft',
+            reconciledAt: r.reconciledAt ? String(r.reconciledAt) : undefined,
+            updatedAt: String(r.updatedAt || new Date().toISOString()),
+          };
+        })
+    : [];
+
   const mergedSettings: PcuSettings = {
     ...DEFAULT_PCU_SETTINGS,
     ...rawSettings,
@@ -440,6 +506,7 @@ export function parseAndValidateBackupJson(rawText: string): PcuBackupPayload {
         ? Math.max(0, Number(rawSettings.safetyBalanceThreshold) || 0)
         : DEFAULT_PCU_SETTINGS.safetyBalanceThreshold,
     previousFiscalMonthlyTotals: normalizedPrevFiscalTotals,
+    unitTaxId: rawSettings.unitTaxId ? String(rawSettings.unitTaxId) : undefined,
     backupSync: normalizeBackupSyncSettings(rawSettings.backupSync),
   };
 
@@ -466,9 +533,13 @@ export function parseAndValidateBackupJson(rawText: string): PcuBackupPayload {
     transactionCount: validTxs.length,
     projectCount: mergedSettings.projects.length,
     advanceLoanCount: validAdvanceLoans.length,
+    bankReconciliationCount: validReconciliations.length,
     settings: mergedSettings,
     transactions: validTxs,
     advanceLoans: Array.isArray(obj.advanceLoans) ? validAdvanceLoans : undefined,
+    bankReconciliations: Array.isArray(obj.bankReconciliations)
+      ? validReconciliations
+      : undefined,
   };
 }
 

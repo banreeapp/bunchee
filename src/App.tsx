@@ -34,6 +34,7 @@ import { syncAllToGoogleSheets } from './services/googleSheets';
 import {
   AdvanceLoanRecord,
   BackupSyncSettings,
+  BankReconciliationRecord,
   LedgerTransaction,
   PcuSettings,
 } from './types/accounting';
@@ -66,6 +67,7 @@ type AppSection =
 const STORAGE_SETTINGS_KEY = 'pcu_ledger_settings_v1';
 const STORAGE_TXS_KEY = 'pcu_ledger_transactions_v1';
 const STORAGE_ADVANCE_LOANS_KEY = 'pcu_ledger_advance_loans_v1';
+const STORAGE_BANK_RECONS_KEY = 'pcu_ledger_bank_reconciliations_v1';
 
 export default function App() {
   const [activeSection, setActiveSection] = useState<AppSection>('dashboard');
@@ -103,6 +105,21 @@ export default function App() {
   const [advanceLoans, setAdvanceLoans] = useState<AdvanceLoanRecord[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_ADVANCE_LOANS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+    return [];
+  });
+
+  const [bankReconciliations, setBankReconciliations] = useState<
+    BankReconciliationRecord[]
+  >(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_BANK_RECONS_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
@@ -154,6 +171,7 @@ export default function App() {
   const latestSettingsRef = useRef(settings);
   const latestTxsRef = useRef(transactions);
   const latestLoansRef = useRef(advanceLoans);
+  const latestReconsRef = useRef(bankReconciliations);
   const latestMonthRef = useRef(selectedMonthKey);
   const latestDate407Ref = useRef(selectedDate407);
   const latestTokenRef = useRef(accessToken);
@@ -161,6 +179,7 @@ export default function App() {
   latestSettingsRef.current = settings;
   latestTxsRef.current = transactions;
   latestLoansRef.current = advanceLoans;
+  latestReconsRef.current = bankReconciliations;
   latestMonthRef.current = selectedMonthKey;
   latestDate407Ref.current = selectedDate407;
   latestTokenRef.current = accessToken;
@@ -219,6 +238,17 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [advanceLoans]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_BANK_RECONS_KEY,
+        JSON.stringify(bankReconciliations)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [bankReconciliations]);
 
   // Keep selectedMonthKey aligned with active fiscalYearBE on initial load or year change
   useEffect(() => {
@@ -307,7 +337,8 @@ export default function App() {
           latestTxsRef.current,
           latestMonthRef.current,
           latestDate407Ref.current,
-          latestLoansRef.current
+          latestLoansRef.current,
+          latestReconsRef.current
         )
           .then(() => {
             const syncedAt = new Date().toISOString();
@@ -416,7 +447,12 @@ export default function App() {
   };
 
   const handleBackupJsonNow = () => {
-    const result = downloadBackupJson(settings, transactions, advanceLoans);
+    const result = downloadBackupJson(
+      settings,
+      transactions,
+      advanceLoans,
+      bankReconciliations
+    );
     handleUpdateBackupSync({ lastBackupAt: result.exportedAt });
     setHasUnsavedChanges(false);
     dismissedScheduledInSessionRef.current = true;
@@ -426,7 +462,8 @@ export default function App() {
   const handleRestoreJsonBackup = (
     nextSettings: PcuSettings,
     nextTxs: LedgerTransaction[],
-    nextLoans?: AdvanceLoanRecord[]
+    nextLoans?: AdvanceLoanRecord[],
+    nextRecons?: BankReconciliationRecord[]
   ) => {
     const normalizedSettings: PcuSettings = {
       ...nextSettings,
@@ -436,6 +473,9 @@ export default function App() {
     setTransactions(nextTxs);
     if (nextLoans !== undefined) {
       setAdvanceLoans(nextLoans);
+    }
+    if (nextRecons !== undefined) {
+      setBankReconciliations(nextRecons);
     }
     const targetMonths = getFiscalMonths(normalizedSettings.fiscalYearBE);
     if (!targetMonths.some((m) => m.key === selectedMonthKey)) {
@@ -456,6 +496,20 @@ export default function App() {
 
   const handleSaveAdvanceLoans = (nextLoans: AdvanceLoanRecord[]) => {
     setAdvanceLoans(nextLoans);
+    setHasUnsavedChanges(true);
+  };
+
+  const handleSaveBankReconciliation = (record: BankReconciliationRecord) => {
+    setBankReconciliations((prev) => {
+      const exists = prev.some((r) => r.id === record.id);
+      if (exists) return prev.map((r) => (r.id === record.id ? record : r));
+      return [...prev, record];
+    });
+    setHasUnsavedChanges(true);
+  };
+
+  const handleUpdateUnitTaxId = (unitTaxId: string) => {
+    setSettings((prev) => ({ ...prev, unitTaxId }));
     setHasUnsavedChanges(true);
   };
 
@@ -487,6 +541,7 @@ export default function App() {
     setSettings(DEFAULT_PCU_SETTINGS);
     setTransactions(DEFAULT_TRANSACTIONS);
     setAdvanceLoans([]);
+    setBankReconciliations([]);
     setSelectedMonthKey('2026-10');
     setSelectedDate407('2026-10-01');
     setHasUnsavedChanges(false);
@@ -921,6 +976,7 @@ export default function App() {
               onAddTransaction={handleAddTransaction}
               onUpdateTransaction={handleUpdateTransaction}
               onDeleteTransaction={handleDeleteTransaction}
+              onUpdateUnitTaxId={handleUpdateUnitTaxId}
               onOpenAiEntry={() => setActiveSection('ai')}
             />
           )}
@@ -930,6 +986,9 @@ export default function App() {
               settings={settings}
               transactions={transactions}
               advanceLoans={advanceLoans}
+              bankReconciliations={bankReconciliations}
+              onSaveBankReconciliation={handleSaveBankReconciliation}
+              onAddTransaction={handleAddTransaction}
               selectedMonthKey={selectedMonthKey}
               onChangeMonth={setSelectedMonthKey}
               selectedDate407={selectedDate407}
@@ -969,6 +1028,7 @@ export default function App() {
               settings={settings}
               transactions={transactions}
               advanceLoans={advanceLoans}
+              bankReconciliations={bankReconciliations}
               selectedMonthKey={selectedMonthKey}
               selectedDate407={selectedDate407}
               autoSyncStatus={autoSyncStatus}
@@ -976,8 +1036,18 @@ export default function App() {
               nextAutoSyncSeconds={nextAutoSyncSeconds}
               onUpdateSettings={handleSaveGeneralSettings}
               onUpdateBackupSync={handleUpdateBackupSync}
-              onReplaceAllData={(nextSettings, nextTxs, nextLoans) => {
-                handleRestoreJsonBackup(nextSettings, nextTxs, nextLoans);
+              onReplaceAllData={(
+                nextSettings,
+                nextTxs,
+                nextLoans,
+                nextRecons
+              ) => {
+                handleRestoreJsonBackup(
+                  nextSettings,
+                  nextTxs,
+                  nextLoans,
+                  nextRecons
+                );
               }}
             />
           )}
@@ -987,6 +1057,7 @@ export default function App() {
               settings={settings}
               transactions={transactions}
               advanceLoans={advanceLoans}
+              bankReconciliations={bankReconciliations}
               selectedMonthKey={selectedMonthKey}
               hasUnsavedChanges={hasUnsavedChanges}
               onSaveSettings={handleSaveGeneralSettings}

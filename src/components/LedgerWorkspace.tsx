@@ -10,6 +10,7 @@ import {
   Landmark,
   Layers,
   Plus,
+  Printer,
   Search,
   Sparkles,
   Trash2,
@@ -47,6 +48,7 @@ import { ConfirmModal } from './ConfirmModal';
 import { CashBankDailyJournal } from './CashBankDailyJournal';
 import { BudgetSourceBreakdownView } from './BudgetSourceBreakdownView';
 import { AdvanceLoanManager, computeLoanMetrics } from './AdvanceLoanManager';
+import { TransactionVoucherModal } from './TransactionVoucherModal';
 
 const STORAGE_ADVANCE_LOANS_KEY = 'pcu_ledger_advance_loans_v1';
 
@@ -111,6 +113,7 @@ interface LedgerWorkspaceProps {
   onAddTransaction: (tx: Omit<LedgerTransaction, 'id' | 'createdAt'>) => void;
   onUpdateTransaction: (tx: LedgerTransaction) => void;
   onDeleteTransaction: (id: string) => void;
+  onUpdateUnitTaxId?: (unitTaxId: string) => void;
   onOpenAiEntry: () => void;
 }
 
@@ -124,6 +127,7 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
   onAddTransaction,
   onUpdateTransaction,
   onDeleteTransaction,
+  onUpdateUnitTaxId,
   onOpenAiEntry,
 }) => {
   const [txType, setTxType] = useState<TransactionType>('income');
@@ -216,6 +220,7 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [pendingDeleteTx, setPendingDeleteTx] =
     useState<LedgerTransaction | null>(null);
+  const [voucherTx, setVoucherTx] = useState<LedgerTransaction | null>(null);
 
   const activeCategoryList =
     txType === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
@@ -1711,6 +1716,14 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"
+                            onClick={() => setVoucherTx(tx)}
+                            className="rounded p-1.5 text-teal-700 hover:bg-teal-50 hover:text-teal-900"
+                            title="พิมพ์ใบสำคัญ / 50 ทวิ"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => handleStartEdit(tx)}
                             className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
                             title="แก้ไข"
@@ -1760,6 +1773,14 @@ export const LedgerWorkspace: React.FC<LedgerWorkspaceProps> = ({
             setPendingDeleteTx(null);
           }
         }}
+      />
+
+      <TransactionVoucherModal
+        transaction={voucherTx}
+        allTransactions={transactions}
+        settings={settings}
+        onUpdateUnitTaxId={onUpdateUnitTaxId}
+        onClose={() => setVoucherTx(null)}
       />
     </div>
   );

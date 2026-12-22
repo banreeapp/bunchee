@@ -15,6 +15,7 @@ import {
 import { EXPENSE_CATEGORIES, getFiscalMonths } from '../data/pcuCatalog';
 import {
   AdvanceLoanRecord,
+  BankReconciliationRecord,
   LedgerTransaction,
   PcuSettings,
 } from '../types/accounting';
@@ -40,11 +41,15 @@ import { exportSectionsToPdf, PdfSectionCapture } from '../utils/pdfExport';
 import { DateRangeAuditReport } from './DateRangeAuditReport';
 import { OfficialFormsPdfTemplates } from './OfficialFormsPdfTemplates';
 import { AnnualReportBundleModal } from './AnnualReportBundleModal';
+import { BankReconciliationView } from './BankReconciliationView';
 
 interface ReportsWorkspaceProps {
   settings: PcuSettings;
   transactions: LedgerTransaction[];
   advanceLoans?: AdvanceLoanRecord[];
+  bankReconciliations?: BankReconciliationRecord[];
+  onSaveBankReconciliation?: (record: BankReconciliationRecord) => void;
+  onAddTransaction?: (tx: Omit<LedgerTransaction, 'id' | 'createdAt'>) => void;
   selectedMonthKey: string;
   onChangeMonth: (monthKey: string) => void;
   selectedDate407: string;
@@ -60,6 +65,7 @@ type ReportTab =
   | 'form404'
   | 'form407'
   | 'remaining_balance'
+  | 'bank_recon'
   | 'date_range';
 
 function getMonthDateBounds(monthKey: string): { start: string; end: string } {
@@ -118,6 +124,9 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
   settings,
   transactions,
   advanceLoans,
+  bankReconciliations = [],
+  onSaveBankReconciliation = () => {},
+  onAddTransaction = () => {},
   selectedMonthKey,
   onChangeMonth,
   selectedDate407,
@@ -573,6 +582,17 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
             }`}
           >
             รายงานประเภทเงินคงเหลือ
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('bank_recon')}
+            className={`whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'bank_recon'
+                ? 'bg-white text-teal-800 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            งบกระทบยอดธนาคาร
           </button>
           <button
             type="button"
@@ -2324,7 +2344,19 @@ export const ReportsWorkspace: React.FC<ReportsWorkspaceProps> = ({
         </div>
       )}
 
-      {/* 8. Custom Date Range Audit Report */}
+      {/* 8. Bank Reconciliation Statement */}
+      {activeTab === 'bank_recon' && (
+        <BankReconciliationView
+          settings={settings}
+          transactions={transactions}
+          reconciliations={bankReconciliations}
+          selectedMonthKey={selectedMonthKey}
+          onSaveReconciliation={onSaveBankReconciliation}
+          onAddTransaction={onAddTransaction}
+        />
+      )}
+
+      {/* 9. Custom Date Range Audit Report */}
       {activeTab === 'date_range' && (
         isValidDateRange ? (
           <DateRangeAuditReport

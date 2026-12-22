@@ -21,6 +21,7 @@ import {
   AdvanceLoanRecord,
   BackupSyncSettings,
   BankAccount,
+  BankReconciliationRecord,
   LedgerTransaction,
   PcuSettings,
   ProjectControlType,
@@ -47,6 +48,7 @@ interface SettingsWorkspaceProps {
   settings: PcuSettings;
   transactions: LedgerTransaction[];
   advanceLoans?: AdvanceLoanRecord[];
+  bankReconciliations?: BankReconciliationRecord[];
   selectedMonthKey: string;
   hasUnsavedChanges: boolean;
   onSaveSettings: (next: PcuSettings) => void;
@@ -55,7 +57,8 @@ interface SettingsWorkspaceProps {
   onRestoreJsonBackup: (
     nextSettings: PcuSettings,
     nextTxs: LedgerTransaction[],
-    nextLoans?: AdvanceLoanRecord[]
+    nextLoans?: AdvanceLoanRecord[],
+    nextRecons?: BankReconciliationRecord[]
   ) => void;
   onOpenPreCloseReminder: () => void;
   onUpdateBackupSync: (patch: Partial<BackupSyncSettings>) => void;
@@ -67,6 +70,7 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
   settings,
   transactions,
   advanceLoans = [],
+  bankReconciliations: _bankReconciliations = [],
   selectedMonthKey,
   hasUnsavedChanges,
   onSaveSettings,
@@ -1503,6 +1507,7 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
                 `จำนวนรายการในไฟล์: ${pendingRestore.transactionCount} รายการ`,
                 `จำนวนโครงการ / 402 / 404: ${pendingRestore.projectCount} รายการ`,
                 `ทะเบียนเงินยืมทดรองราชการ: ${pendingRestore.advanceLoans?.length ?? 0} สัญญา`,
+                `งบกระทบยอดธนาคาร: ${pendingRestore.bankReconciliations?.length ?? 0} รายการ`,
                 `วันที่ส่งออกไฟล์: ${formatThaiDateTime(
                   pendingRestore.exportedAt
                 )}`,
@@ -1535,12 +1540,17 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
               onRestoreJsonBackup(
                 pendingRestore.settings,
                 pendingRestore.transactions,
-                pendingRestore.advanceLoans
+                pendingRestore.advanceLoans,
+                pendingRestore.bankReconciliations
               );
               setBackupNotice(
                 `นำเข้าข้อมูลจากไฟล์สำรองสำเร็จ (${pendingRestore.transactionCount} รายการ${
                   pendingRestore.advanceLoans
                     ? ` · สัญญายืม ${pendingRestore.advanceLoans.length} สัญญา`
+                    : ''
+                }${
+                  pendingRestore.bankReconciliations
+                    ? ` · งบกระทบยอด ${pendingRestore.bankReconciliations.length} รายการ`
                     : ''
                 })`
               );
@@ -1581,7 +1591,7 @@ export const SettingsWorkspace: React.FC<SettingsWorkspaceProps> = ({
         advanceLoans={advanceLoans}
         onDownloadArchiveBackup={onBackupJsonNow}
         onCompleteClosing={(nextSettings, nextTxs, nextLoans) => {
-          onRestoreJsonBackup(nextSettings, nextTxs, nextLoans);
+          onRestoreJsonBackup(nextSettings, nextTxs, nextLoans, []);
           setActiveTab('backup');
           setBackupNotice(
             `ปิดบัญชีปีงบประมาณ พ.ศ. ${settings.fiscalYearBE} และยกยอดเปิดปีงบประมาณ พ.ศ. ${nextSettings.fiscalYearBE} เรียบร้อยแล้ว`

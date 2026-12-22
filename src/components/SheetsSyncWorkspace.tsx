@@ -34,6 +34,7 @@ import {
 import {
   AdvanceLoanRecord,
   BackupSyncSettings,
+  BankReconciliationRecord,
   LedgerTransaction,
   PcuSettings,
   SpreadsheetSummary,
@@ -54,6 +55,7 @@ interface SheetsSyncWorkspaceProps {
   settings: PcuSettings;
   transactions: LedgerTransaction[];
   advanceLoans?: AdvanceLoanRecord[];
+  bankReconciliations?: BankReconciliationRecord[];
   selectedMonthKey: string;
   selectedDate407: string;
   autoSyncStatus: 'idle' | 'syncing' | 'error';
@@ -64,7 +66,8 @@ interface SheetsSyncWorkspaceProps {
   onReplaceAllData: (
     nextSettings: PcuSettings,
     nextTxs: LedgerTransaction[],
-    nextLoans?: AdvanceLoanRecord[]
+    nextLoans?: AdvanceLoanRecord[],
+    nextRecons?: BankReconciliationRecord[]
   ) => void;
 }
 
@@ -78,6 +81,7 @@ export const SheetsSyncWorkspace: React.FC<SheetsSyncWorkspaceProps> = ({
   settings,
   transactions,
   advanceLoans = [],
+  bankReconciliations = [],
   selectedMonthKey,
   selectedDate407,
   autoSyncStatus,
@@ -331,7 +335,8 @@ export const SheetsSyncWorkspace: React.FC<SheetsSyncWorkspaceProps> = ({
         transactions,
         selectedMonthKey,
         selectedDate407,
-        advanceLoans
+        advanceLoans,
+        bankReconciliations
       );
       const meta = await getSpreadsheetMetadata(
         accessToken,
@@ -366,12 +371,17 @@ export const SheetsSyncWorkspace: React.FC<SheetsSyncWorkspaceProps> = ({
       onReplaceAllData(
         imported.settings,
         imported.transactions,
-        imported.advanceLoans
+        imported.advanceLoans,
+        imported.bankReconciliations
       );
       setStatusMessage(
         `นำเข้าข้อมูลจาก "${imported.title}" สำเร็จ (${imported.transactions.length} รายการ${
           imported.advanceLoans !== undefined
             ? ` · สัญญายืม ${imported.advanceLoans.length} รายการ`
+            : ''
+        }${
+          imported.bankReconciliations !== undefined
+            ? ` · งบกระทบยอด ${imported.bankReconciliations.length} รายการ`
             : ''
         })`
       );

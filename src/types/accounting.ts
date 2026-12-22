@@ -118,6 +118,7 @@ export interface PcuSettings {
   quarterlyBudgets?: QuarterlyBudgetTarget[];
   safetyBalanceThreshold?: number; // เกณฑ์เงินคงเหลือขั้นต่ำรวมทุกบัญชี (บาท)
   previousFiscalMonthlyTotals?: PreviousFiscalMonthEntry[]; // ยอดรายรับ-รายจ่ายรายเดือนของปีงบประมาณก่อนหน้า
+  unitTaxId?: string; // เลขประจำตัวผู้เสียภาษีอากรของหน่วยงาน (สำหรับ 50 ทวิ)
 }
 
 export interface SubCategoryItem {
@@ -256,4 +257,37 @@ export interface AdvanceLoanRecord {
   settlements: AdvanceLoanSettlement[];
   notes?: string;
   createdAt: string;
+}
+
+export type ReconciliationAdjustKind =
+  | 'outstanding_cheque'       // หัก: เช็คสั่งจ่ายยังไม่ขึ้นเงิน (ฝั่งธนาคาร)
+  | 'deposit_in_transit'       // บวก: เงินนำฝากระหว่างทาง (ฝั่งธนาคาร)
+  | 'bank_interest_unrecorded' // บวก: ดอกเบี้ย/เงินโอนเข้ายังไม่ลงบัญชี (ฝั่งสมุด)
+  | 'bank_fee_unrecorded'      // หัก: ค่าธรรมเนียม/หักบัญชีอัตโนมัติยังไม่ลง (ฝั่งสมุด)
+  | 'other_bank_adj'           // ปรับปรุงฝั่ง Statement ธนาคารอื่น
+  | 'other_book_adj';          // ปรับปรุงฝั่งสมุดบัญชี รพ.สต. อื่น
+
+export interface BankReconciliationItem {
+  id: string;
+  kind: ReconciliationAdjustKind;
+  docDate: string; // YYYY-MM-DD
+  docNo: string;
+  description: string;
+  amount: number;
+  sign?: 1 | -1; // ใช้เฉพาะ other_bank_adj / other_book_adj
+  linkedTxId?: string;
+  recordedToLedger?: boolean;
+}
+
+export interface BankReconciliationRecord {
+  id: string; // `${bankAccountId}::${monthKey}`
+  bankAccountId: string;
+  monthKey: string;
+  statementEndingBalance: number;
+  clearedChequeTxIds: string[];
+  adjustments: BankReconciliationItem[];
+  notes?: string;
+  status: 'draft' | 'reconciled';
+  reconciledAt?: string;
+  updatedAt: string;
 }
